@@ -1,6 +1,7 @@
 //! Selecting the terminal's text with the mouse, through Ghostty's gesture
-//! (drag by cell, double-click words, triple-click lines), and ⌘C. A program
-//! that asked for mouse reports keeps the plain mouse; ⇧ selects over it.
+//! (drag by cell, double-click words, triple-click lines), and ⌘C. Clicks are
+//! not reported to programs, so a drag selects even over one that asked for
+//! mouse reports (only the wheel goes to it).
 
 const std = @import("std");
 const vt = @import("ghostty-vt");
@@ -32,13 +33,6 @@ pub const At = struct {
 
 /// Ghostty's default word boundaries (`selection_codepoints.zig`).
 const word_boundaries = [_]u21{ 0, ' ', '\t', '\'', '"', '│', '`', '|', ':', ';', ',', '(', ')', '[', ']', '{', '}', '<', '>', '$' };
-
-/// Whether a press at this point selects rather than going to the program.
-pub fn selects(t: *Session, shift: bool) bool {
-    t.lock();
-    defer t.unlock();
-    return shift or t.terminal.flags.mouse_event == .none;
-}
 
 pub fn press(t: *Session, at: At) void {
     t.lock();
