@@ -119,6 +119,7 @@ test {
     _ = @import("settings/settings.zig");
     _ = @import("overlays/fuzzy.zig");
     _ = @import("editor/find.zig");
+    _ = @import("editor/indent.zig");
     _ = @import("overlays/palette.zig");
     _ = @import("shortcuts/combo.zig");
     _ = @import("terminal/term_wheel.zig");

@@ -7,6 +7,7 @@ const gooey = @import("gooey");
 const m = @import("vim_motion.zig");
 const AppState = @import("../state.zig").AppState;
 const find = @import("../editor/find.zig");
+const indent = @import("../editor/indent.zig");
 
 const TextAreaState = gooey.widgets.TextAreaState;
 const KeyCode = gooey.input.KeyCode;
@@ -339,17 +340,15 @@ const Vim = struct {
     /// `o` / `O`: a new line below / above, with this line's indent.
     fn openLine(self: *Vim, ta: *TextAreaState, i: usize, below: bool) void {
         const t = ta.getText();
-        var buf: [256]u8 = undefined;
-        const indent = t[m.lineStart(t, i)..m.firstNonBlank(t, i)];
-        const n = @min(indent.len, buf.len - 1);
         if (below) {
-            buf[0] = '\n';
-            @memcpy(buf[1 .. n + 1], indent[0..n]);
             ta.select(null, m.lineEnd(t, i));
-            ta.insertText(buf[0 .. n + 1]) catch {};
+            indent.enterIn(ta, false, gooey.widgets.code_editor_state.DEFAULT_TAB_SIZE, true);
         } else {
+            var buf: [256]u8 = undefined;
+            const lead = t[m.lineStart(t, i)..m.firstNonBlank(t, i)];
+            const n = @min(lead.len, buf.len - 1);
             const s = m.lineStart(t, i);
-            @memcpy(buf[0..n], indent[0..n]);
+            @memcpy(buf[0..n], lead[0..n]);
             buf[n] = '\n';
             ta.select(null, s);
             ta.insertText(buf[0 .. n + 1]) catch {};
