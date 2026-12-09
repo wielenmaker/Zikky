@@ -1,12 +1,14 @@
 //! Where keys and clicks go first (`Window.key_capture`), before the focused
 //! widget: quick open and the command palette while they show, then the
-//! terminal (clicks, the wheel, and keys while focused), the find bar, and vim in the editor.
+//! terminal (clicks, the wheel, and keys while focused), the find bar, vim in
+//! the editor, and editor auto-indentation on Enter.
 
 const gooey = @import("gooey");
 const AppState = @import("state.zig").AppState;
 const picker = @import("overlays/picker.zig");
 const palette = @import("overlays/palette.zig");
 const find = @import("editor/find.zig");
+const indent = @import("editor/indent.zig");
 const terminal = @import("terminal/terminal.zig");
 const vim = @import("vim/vim.zig");
 const rename = @import("tree/rename.zig");
@@ -18,5 +20,6 @@ pub fn capture(g: *gooey.Window, event: gooey.input.InputEvent) bool {
     if (rename.capture(g, event)) return true;
     if (terminal.capture(s, g, event)) return true;
     if (s.find.open and find.capture(g, event)) return true;
-    return s.settings.vim_mode and vim.capture(g, event);
+    if (s.settings.vim_mode and vim.capture(g, event)) return true;
+    return indent.capture(s, g, event);
 }
