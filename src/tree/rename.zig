@@ -14,7 +14,7 @@ pub const input_id = "rename-input";
 /// The row being renamed, and the field's text.
 pub var node: ?u32 = null;
 pub var text: []const u8 = "";
-/// The row is a file New File just made: naming it opens it, cancelling removes it.
+/// The row is a file or folder just made: naming a file opens it, cancelling removes it.
 pub var created = false;
 /// Focus the field and select the name once it is drawn.
 var focus = false;
@@ -33,13 +33,17 @@ pub fn cancel(s: *AppState, g: *gooey.Window) void {
     g.requestRender();
     if (!created) return;
     created = false;
-    std.Io.Dir.deleteFile(.cwd(), g.io, s.paths[row]) catch return;
+    if (s.tree.nodes[row].is_folder) {
+        std.Io.Dir.deleteDir(.cwd(), g.io, s.paths[row]) catch return;
+    } else {
+        std.Io.Dir.deleteFile(.cwd(), g.io, s.paths[row]) catch return;
+    }
     workspace.refresh(s, g, "", "");
 }
 
 fn commit(s: *AppState, g: *gooey.Window) void {
     const row = node orelse return;
-    const opens = created;
+    const opens = created and !s.tree.nodes[row].is_folder;
     created = false;
     const name = std.mem.trim(u8, text, " ");
     cancel(s, g);
@@ -81,7 +85,8 @@ pub fn focusField(g: *gooey.Window) void {
     if (field.getText().len != text.len) return g.requestRender();
     focus = false;
     g.focusWidget(input_id);
-    const dot = std.mem.lastIndexOfScalar(u8, text, '.') orelse 0;
+    const is_folder = if (node) |r| (if (g.getRootState(AppState)) |s| s.tree.nodes[r].is_folder else false) else false;
+    const dot = if (is_folder) 0 else (std.mem.lastIndexOfScalar(u8, text, '.') orelse 0);
     field.selection_anchor = 0;
     field.cursor_byte = if (dot > 0) dot else text.len;
 }
