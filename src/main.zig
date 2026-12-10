@@ -58,6 +58,7 @@ fn onClose(cx: *Cx) bool {
         return false;
     }
     session.save(s, cx.window());
+    s.lsp.stop();
     settings_window.hide(s, cx.window());
     return true;
 }
@@ -116,7 +117,12 @@ test {
     _ = @import("ui/file_kind.zig");
     _ = @import("syntax/syntax.zig");
     _ = @import("syntax/syntax_markup.zig");
+    _ = @import("vim/vim.zig");
     _ = @import("vim/vim_motion.zig");
+    _ = @import("lsp/protocol.zig");
+    _ = @import("lsp/lsp.zig");
+    _ = @import("editor/footer.zig");
+    _ = @import("editor/editor_panel.zig");
     _ = @import("settings/settings.zig");
     _ = @import("overlays/fuzzy.zig");
     _ = @import("editor/find.zig");

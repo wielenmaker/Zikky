@@ -15,6 +15,58 @@ const Modifiers = gooey.input.Modifiers;
 
 pub const Mode = enum { normal, insert, visual, visual_line };
 
+/// Snapshot of the live Vim status for the footer bar.
+pub const Status = struct {
+    mode: Mode = .normal,
+    pending_buf: [24]u8 = undefined,
+    pending_len: usize = 0,
+
+    pub fn label(self: *const Status) []const u8 {
+        return modeLabel(self.mode);
+    }
+
+    pub fn pending(self: *const Status) []const u8 {
+        return self.pending_buf[0..self.pending_len];
+    }
+};
+
+pub fn modeLabel(mode: Mode) []const u8 {
+    return switch (mode) {
+        .normal => "NORMAL",
+        .insert => "INSERT",
+        .visual => "VISUAL",
+        .visual_line => "V-LINE",
+    };
+}
+
+/// Formats pending count, operator, and pair/text-object prefix (e.g. `2d`, `di`, `2g`).
+pub fn formatPending(buf: []u8, op_count: usize, op: ?u8, count: usize, pending_key: ?u8) []const u8 {
+    var len: usize = 0;
+    if (op_count > 0 and op != null) {
+        const s = std.fmt.bufPrint(buf[len..], "{d}", .{op_count}) catch return buf[0..len];
+        len += s.len;
+    }
+    if (op) |o| {
+        if (len >= buf.len) return buf[0..len];
+        buf[len] = o;
+        len += 1;
+    }
+    if (count > 0) {
+        const s = std.fmt.bufPrint(buf[len..], "{d}", .{count}) catch return buf[0..len];
+        len += s.len;
+    }
+    if (pending_key) |p| {
+        if (len >= buf.len) return buf[0..len];
+        buf[len] = p;
+        len += 1;
+    }
+    return buf[0..len];
+}
+
+pub fn currentStatus() Status {
+    return vim.status();
+}
+
 /// Where a motion lands; `lines` makes an operator linewise, `incl` takes the last character too.
 const Target = struct { pos: usize, lines: bool = false, incl: bool = false };
 
@@ -101,8 +153,17 @@ const Vim = struct {
         return if (self.visual()) self.cur else ta.cursor_byte;
     }
 
-    fn visual(self: *Vim) bool {
+    pub fn visual(self: *const Vim) bool {
         return self.mode == .visual or self.mode == .visual_line;
+    }
+
+    pub fn status(self: *const Vim) Status {
+        var out = Status{ .mode = self.mode };
+        if (self.mode != .insert) {
+            const p = formatPending(&out.pending_buf, self.op_count, self.op, self.count, self.pending);
+            out.pending_len = p.len;
+        }
+        return out;
     }
 
     fn char(self: *Vim, ta: *TextAreaState, c: u8) void {
@@ -413,4 +474,39 @@ fn repDir(f: *const fn ([]const u8, usize, bool) usize, t: []const u8, i: usize,
     var j = i;
     for (0..n) |_| j = f(t, j, forward);
     return j;
+}
+
+test "vim status formatting" {
+    try std.testing.expectEqualStrings("NORMAL", modeLabel(.normal));
+    try std.testing.expectEqualStrings("INSERT", modeLabel(.insert));
+    try std.testing.expectEqualStrings("VISUAL", modeLabel(.visual));
+    try std.testing.expectEqualStrings("V-LINE", modeLabel(.visual_line));
+
+    var buf: [24]u8 = undefined;
+    try std.testing.expectEqualStrings("", formatPending(&buf, 0, null, 0, null));
+    try std.testing.expectEqualStrings("3", formatPending(&buf, 0, null, 3, null));
+    try std.testing.expectEqualStrings("d", formatPending(&buf, 0, 'd', 0, null));
+    try std.testing.expectEqualStrings("2d", formatPending(&buf, 2, 'd', 0, null));
+    try std.testing.expectEqualStrings("d2", formatPending(&buf, 0, 'd', 2, null));
+    try std.testing.expectEqualStrings("2d3", formatPending(&buf, 2, 'd', 3, null));
+    try std.testing.expectEqualStrings("di", formatPending(&buf, 0, 'd', 0, 'i'));
+    try std.testing.expectEqualStrings("ca", formatPending(&buf, 0, 'c', 0, 'a'));
+    try std.testing.expectEqualStrings("2g", formatPending(&buf, 0, null, 2, 'g'));
+    try std.testing.expectEqualStrings("d2f", formatPending(&buf, 0, 'd', 2, 'f'));
+    try std.testing.expectEqualStrings("i", formatPending(&buf, 0, null, 0, 'i'));
+
+    // Tiny buffer truncates cleanly instead of failing.
+    var tiny: [2]u8 = undefined;
+    try std.testing.expectEqualStrings("2d", formatPending(&tiny, 2, 'd', 3, 'f'));
+
+    // Insert mode suppresses stale pending sequences.
+    const v_norm = Vim{ .mode = .normal, .op_count = 2, .op = 'd' };
+    const st_norm = v_norm.status();
+    try std.testing.expectEqualStrings("NORMAL", st_norm.label());
+    try std.testing.expectEqualStrings("2d", st_norm.pending());
+
+    const v_ins = Vim{ .mode = .insert, .count = 5 };
+    const st_ins = v_ins.status();
+    try std.testing.expectEqualStrings("INSERT", st_ins.label());
+    try std.testing.expectEqualStrings("", st_ins.pending());
 }

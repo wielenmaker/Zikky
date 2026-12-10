@@ -10,6 +10,7 @@ const picker = @import("overlays/picker.zig");
 const find = @import("editor/find.zig");
 const palette = @import("overlays/palette.zig");
 const terminal = @import("terminal/terminal.zig");
+const lsp = @import("lsp/lsp.zig");
 const Settings = @import("settings/settings.zig").Settings;
 const shortcuts = @import("shortcuts/shortcuts.zig");
 const workspace = @import("tree/workspace.zig");
@@ -52,6 +53,8 @@ pub const AppState = struct {
     cell_h: f32 = 16,
     /// The terminal panel (⌘J).
     term: terminal.Panel = .{},
+    /// LSP server status, capabilities, and per-file diagnostics.
+    lsp: lsp.State = .{},
     /// Unsaved text was asked about: the window closes without asking again.
     closing: bool = false,
 
