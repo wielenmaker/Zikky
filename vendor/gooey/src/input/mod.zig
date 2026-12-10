@@ -17,6 +17,7 @@ pub const InputEvent = events.InputEvent;
 pub const MouseEvent = events.MouseEvent;
 pub const MouseButton = events.MouseButton;
 pub const ScrollEvent = events.ScrollEvent;
+pub const ScrollPhase = events.ScrollPhase;
 pub const KeyEvent = events.KeyEvent;
 pub const KeyCode = events.KeyCode;
 pub const Modifiers = events.Modifiers;

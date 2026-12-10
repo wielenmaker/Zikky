@@ -17,11 +17,12 @@ const terminal = @import("../terminal/terminal.zig");
 
 const actionTypeId = gooey.input.actionTypeId;
 
-pub const Id = enum { quick_open, open_file, open_folder, save, close_tab, find, find_next, find_prev, sidebar, terminal, palette, zoom_in, zoom_out, zoom_reset, settings };
+pub const Id = enum { new_file, quick_open, open_file, open_folder, save, close_tab, find, find_next, find_prev, sidebar, terminal, palette, zoom_in, zoom_out, zoom_reset, settings };
 
 const Shortcut = struct { title: []const u8, keys: []const u8 };
 
 pub const all = std.enums.EnumArray(Id, Shortcut).init(.{
+    .new_file = .{ .title = "New File", .keys = "cmd-n" },
     .quick_open = .{ .title = "Find File…", .keys = "cmd-p" },
     .open_file = .{ .title = "Open File…", .keys = "cmd-o" },
     .open_folder = .{ .title = "Open Folder…", .keys = "shift-cmd-o" },
@@ -106,6 +107,7 @@ fn ours(a: gooey.input.ActionTypeId) bool {
 /// The keymap action `id` dispatches; handlers are registered in `main`.
 fn action(id: Id) gooey.input.ActionTypeId {
     return switch (id) {
+        .new_file => actionTypeId(app_menu.NewFile),
         .quick_open => actionTypeId(app_menu.QuickOpen),
         .open_file => actionTypeId(app_menu.OpenFile),
         .open_folder => actionTypeId(app_menu.OpenFolder),
@@ -122,4 +124,16 @@ fn action(id: Id) gooey.input.ActionTypeId {
         .zoom_reset => actionTypeId(editor_font.ZoomReset),
         .settings => actionTypeId(app_menu.OpenSettings),
     };
+}
+
+test "new_file shortcut defaults to cmd-n and parses" {
+    const settings = Settings{};
+    try std.testing.expectEqualStrings("New File", all.get(.new_file).title);
+    try std.testing.expectEqualStrings("cmd-n", keys(&settings, .new_file));
+    try std.testing.expect(isDefault(&settings, .new_file));
+    const ks = gooey.input.Keystroke.parse(keys(&settings, .new_file)).?;
+    try std.testing.expectEqual(gooey.input.KeyCode.n, ks.key);
+    try std.testing.expect(ks.modifiers.cmd);
+    try std.testing.expect(!ks.modifiers.shift);
+    try std.testing.expectEqual(actionTypeId(app_menu.NewFile), action(.new_file));
 }

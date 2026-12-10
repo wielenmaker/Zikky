@@ -19,12 +19,23 @@ const ids = blk: {
 
 /// The node of a tab that has no file yet.
 pub const untitled: u32 = std.math.maxInt(u32);
+pub const untitled_placeholder = "Type something...";
+
+/// Labels for untitled tabs: "Untitled", "Untitled 2", ..., "Untitled 16".
+const untitled_names = blk: {
+    var a: [max][]const u8 = undefined;
+    a[0] = "Untitled";
+    for (1..max) |i| a[i] = std.fmt.comptimePrint("Untitled {d}", .{i + 1});
+    break :blk a;
+};
 
 pub const View = struct { cursor: usize = 0, scroll_y: f32 = 0 };
 
 pub const Tab = struct {
     node: u32,
     slot: u8,
+    /// 0-based index into `untitled_names` while `node == untitled`.
+    untitled_index: u8 = 0,
     /// The file's bytes, owned by `std.heap.page_allocator`.
     file: []const u8 = "",
     /// Editor text; the editor rebinds it to its own buffer as you type.
@@ -38,6 +49,10 @@ pub const Tab = struct {
 
     pub fn id(self: *const Tab) []const u8 {
         return ids[self.slot];
+    }
+
+    pub fn untitledName(self: *const Tab) []const u8 {
+        return untitled_names[self.untitled_index];
     }
 };
 
@@ -61,16 +76,37 @@ pub const Tabs = struct {
         return null;
     }
 
-    /// Opens `node` in a new tab after the current one; null when full.
-    pub fn add(self: *Tabs, g: *gooey.Window, node: u32, path: []const u8) ?u8 {
+    /// Smallest unused `untitled_index` among open untitled tabs.
+    pub fn nextUntitledIndex(self: *const Tabs) u8 {
+        var used: [max]bool = @splat(false);
+        for (self.list[0..self.count]) |t| if (t.node == untitled) {
+            used[t.untitled_index] = true;
+        };
+        return @intCast(std.mem.indexOfScalar(bool, &used, false) orelse 0);
+    }
+
+    /// Inserts a new tab after the current one; null when full. Does not load file bytes.
+    pub fn insert(self: *Tabs, node: u32) ?u8 {
         if (self.count == max) return null;
         var used: [max]bool = @splat(false);
         for (self.items()) |t| used[t.slot] = true;
         const slot: u8 = @intCast(std.mem.indexOfScalar(bool, &used, false).?);
+        const untitled_index: u8 = if (node == untitled) self.nextUntitledIndex() else 0;
         const at: u8 = if (self.count == 0) 0 else self.current + 1;
         std.mem.copyBackwards(Tab, self.list[at + 1 .. self.count + 1], self.list[at..self.count]);
         self.count += 1;
-        self.list[at] = .{ .node = node, .slot = slot };
+        self.list[at] = .{
+            .node = node,
+            .slot = slot,
+            .untitled_index = untitled_index,
+            .placeholder = if (node == untitled) untitled_placeholder else "",
+        };
+        return at;
+    }
+
+    /// Opens `node` in a new tab after the current one; null when full.
+    pub fn add(self: *Tabs, g: *gooey.Window, node: u32, path: []const u8) ?u8 {
+        const at = self.insert(node) orelse return null;
         if (node != untitled) load(&self.list[at], g, node, path);
         return at;
     }
@@ -83,7 +119,6 @@ pub const Tabs = struct {
         const copy = std.heap.page_allocator.dupe(u8, text) catch return;
         const at = self.add(g, untitled, "") orelse return;
         self.list[at].source = copy;
-        self.list[at].placeholder = "Type something...";
         self.list[at].pending = .{ .cursor = ce.text_area.cursor_byte, .scroll_y = ce.text_area.scroll_offset_y };
         self.current = at;
         drop(g, empty_id);
@@ -93,6 +128,10 @@ pub const Tabs = struct {
     pub fn remove(self: *Tabs, g: *gooey.Window, i: u8) void {
         free(&self.list[i], g);
         terminal.end(&self.list[i].term);
+        self.removeSlot(i);
+    }
+
+    fn removeSlot(self: *Tabs, i: u8) void {
         std.mem.copyForwards(Tab, self.list[i .. self.count - 1], self.list[i + 1 .. self.count]);
         self.count -= 1;
         if (i < self.current or self.current == self.count) self.current -|= 1;
@@ -132,4 +171,56 @@ fn drop(g: *gooey.Window, id: []const u8) void {
     // The focus manager keeps a pointer to the focused editor.
     if (editor(g, id)) |ce| if (ce.isFocused()) g.blurAll();
     _ = g.element_states.remove(CodeEditorState, gooey.layout.LayoutId.fromString(id).id);
+}
+
+test "untitled tabs get distinct labels, placeholder, and insert after current" {
+    var list = Tabs{};
+
+    const t0 = list.insert(untitled).?;
+    list.current = t0;
+    try std.testing.expectEqual(@as(u8, 0), t0);
+    try std.testing.expectEqual(untitled, list.list[t0].node);
+    try std.testing.expectEqualStrings("Untitled", list.list[t0].untitledName());
+    try std.testing.expectEqualStrings(untitled_placeholder, list.list[t0].placeholder);
+
+    const t1 = list.insert(untitled).?;
+    list.current = t1;
+    try std.testing.expectEqual(@as(u8, 1), t1);
+    try std.testing.expectEqualStrings("Untitled 2", list.list[t1].untitledName());
+
+    // Opening after tab 0 inserts between tab 0 and tab 1.
+    list.current = 0;
+    const t2 = list.insert(untitled).?;
+    list.current = t2;
+    try std.testing.expectEqual(@as(u8, 1), t2);
+    try std.testing.expectEqualStrings("Untitled", list.list[0].untitledName());
+    try std.testing.expectEqualStrings("Untitled 3", list.list[1].untitledName());
+    try std.testing.expectEqualStrings("Untitled 2", list.list[2].untitledName());
+
+    // Closing "Untitled 3" keeps the remaining labels stable and reuses the gap.
+    list.removeSlot(1);
+    try std.testing.expectEqual(@as(u8, 2), list.count);
+    try std.testing.expectEqualStrings("Untitled", list.list[0].untitledName());
+    try std.testing.expectEqualStrings("Untitled 2", list.list[1].untitledName());
+
+    const t3 = list.insert(untitled).?;
+    list.current = t3;
+    try std.testing.expectEqualStrings("Untitled 3", list.list[t3].untitledName());
+
+    // Saving "Untitled" (node becomes a real tree node) frees "Untitled" for the next new tab.
+    list.list[0].node = 42;
+    const t4 = list.insert(untitled).?;
+    try std.testing.expectEqualStrings("Untitled", list.list[t4].untitledName());
+}
+
+test "insert stops cleanly at max tabs" {
+    var list = Tabs{};
+    for (0..max) |i| {
+        const at = list.insert(untitled).?;
+        list.current = at;
+        try std.testing.expectEqual(@as(u8, @intCast(i)), at);
+    }
+    try std.testing.expectEqualStrings("Untitled 16", list.list[max - 1].untitledName());
+    try std.testing.expect(list.insert(untitled) == null);
+    try std.testing.expectEqual(@as(u8, max), list.count);
 }

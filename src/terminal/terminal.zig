@@ -37,7 +37,7 @@ pub const Panel = struct {
 
 pub const min_height: f32 = 80;
 /// The editor keeps at least this much of the panel.
-const min_editor: f32 = 120;
+pub const min_editor: f32 = 120;
 
 /// Where the panel was last drawn, in window points (for clicks and the wheel).
 pub const Rect = struct {
@@ -173,7 +173,8 @@ pub fn capture(s: *AppState, g: *gooey.Window, event: gooey.input.InputEvent) bo
         .mouse_dragged => |m| {
             if (s.term.drag) {
                 const bottom = r.y + r.h;
-                const top = theme.titlebar_height + min_editor + theme.inset;
+                const panel_top: f32 = if (s.tabs.count == 0 and s.sidebar_open) theme.inset else theme.titlebar_height;
+                const top = panel_top + min_editor + theme.inset;
                 s.term.height = std.math.clamp(bottom - @as(f32, @floatCast(m.position.y)), min_height, @max(min_height, bottom - top));
                 g.requestRender();
                 return true;

@@ -25,6 +25,15 @@ pub fn openNew(s: *AppState, g: *gooey.Window, node: u32) void {
     if (s.tabs.add(g, node, s.paths[node])) |i| s.tabs.current = i else tabs.load(s.tabs.active().?, g, node, s.paths[node]);
 }
 
+/// ⌘N: opens a new in-memory Untitled tab after the current tab.
+pub fn newFile(s: *AppState, g: *gooey.Window) void {
+    s.tabs.adopt(g);
+    if (s.tabs.count == tabs.max) return;
+    s.tabs.leave(g);
+    s.term.focus = false;
+    if (s.tabs.add(g, tabs.untitled, "")) |i| s.tabs.current = i;
+}
+
 pub fn select(s: *AppState, g: *gooey.Window, i: u8) void {
     if (i == s.tabs.current or i >= s.tabs.count) return;
     s.tabs.leave(g);

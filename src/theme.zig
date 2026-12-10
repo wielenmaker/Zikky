@@ -206,6 +206,7 @@ pub const mono_font_size: f32 = 13;
 
 pub const sidebar_width: f32 = 260;
 pub const titlebar_height: f32 = 44;
+pub const footer_height: f32 = 28;
 pub const traffic_lights = .{ .x = 16, .y = 15 };
 pub const inset: f32 = 8;
 pub const radius: f32 = 8;
