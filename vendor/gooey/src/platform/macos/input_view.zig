@@ -261,6 +261,8 @@ fn scrollWheel(self: objc.c.id, _: objc.c.SEL, event_id: objc.c.id) callconv(.c)
     // wheel reports lines. Bring both to the points the widgets scroll in.
     const precise = event.msgSend(bool, "hasPreciseScrollingDeltas", .{});
     const scale: f64 = if (precise) 1 else wheel_line_points;
+    const phase = parseScrollPhase(event.msgSend(c_ulong, "phase", .{}));
+    const momentum_phase = parseScrollPhase(event.msgSend(c_ulong, "momentumPhase", .{}));
 
     _ = window.handleInput(.{ .scroll = .{
         .position = geometry.Point(f64).init(view_loc.x, view_loc.y),
@@ -269,7 +271,20 @@ fn scrollWheel(self: objc.c.id, _: objc.c.SEL, event_id: objc.c.id) callconv(.c)
         // Seconds since boot on the awake clock, stamped when the input happened.
         .time_us = @intFromFloat(event.msgSend(f64, "timestamp", .{}) * 1e6),
         .precise = precise,
+        .phase = phase,
+        .momentum_phase = momentum_phase,
     } });
+}
+
+/// Maps AppKit's `NSEventPhase` bitmask to `ScrollPhase`.
+fn parseScrollPhase(raw: c_ulong) input.ScrollPhase {
+    if ((raw & (1 << 4)) != 0) return .cancelled; // NSEventPhaseCancelled
+    if ((raw & (1 << 3)) != 0) return .ended; // NSEventPhaseEnded
+    if ((raw & (1 << 0)) != 0) return .began; // NSEventPhaseBegan
+    if ((raw & (1 << 2)) != 0) return .changed; // NSEventPhaseChanged
+    if ((raw & (1 << 5)) != 0) return .may_begin; // NSEventPhaseMayBegin
+    if ((raw & (1 << 1)) != 0) return .stationary; // NSEventPhaseStationary
+    return .none;
 }
 
 /// Height of one wheel line; keeps a non-precise wheel notch at ~20px.

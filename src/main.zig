@@ -58,6 +58,7 @@ fn onClose(cx: *Cx) bool {
         return false;
     }
     session.save(s, cx.window());
+    s.lsp.stop();
     settings_window.hide(s, cx.window());
     return true;
 }
@@ -79,6 +80,7 @@ fn render(cx: *Cx) void {
         ui.onActionHandler(editor_font.ZoomReset, cx.command(font_actions.zoomReset)),
         ui.onActionHandler(sidebar.ToggleSidebar, cx.command(AppState.toggleSidebar)),
         ui.onActionHandler(app_menu.CloseFile, cx.command(tab_actions.closeShown)),
+        ui.onActionHandler(app_menu.NewFile, cx.command(tab_actions.newFile)),
         ui.onActionHandler(app_menu.OpenFile, cx.command(workspace.openFile)),
         ui.onActionHandler(app_menu.OpenFolder, cx.command(workspace.openFolder)),
         ui.onActionHandler(app_menu.OpenSettings, cx.command(settings_window.open)),
@@ -115,17 +117,26 @@ test {
     _ = @import("ui/file_kind.zig");
     _ = @import("syntax/syntax.zig");
     _ = @import("syntax/syntax_markup.zig");
+    _ = @import("vim/vim.zig");
     _ = @import("vim/vim_motion.zig");
+    _ = @import("lsp/protocol.zig");
+    _ = @import("lsp/lsp.zig");
+    _ = @import("editor/footer.zig");
+    _ = @import("editor/editor_panel.zig");
     _ = @import("settings/settings.zig");
     _ = @import("overlays/fuzzy.zig");
     _ = @import("editor/find.zig");
     _ = @import("editor/indent.zig");
     _ = @import("editor/pairs.zig");
+    _ = @import("editor/save.zig");
+    _ = @import("editor/tabs.zig");
     _ = @import("overlays/palette.zig");
     _ = @import("shortcuts/combo.zig");
+    _ = @import("shortcuts/shortcuts.zig");
     _ = @import("terminal/term_wheel.zig");
     _ = @import("terminal/term_select.zig");
     _ = @import("tree/new_file.zig");
+    _ = @import("tree/swipe.zig");
     _ = @import("tree/watch.zig");
 }
 

@@ -11,6 +11,7 @@ const vim = @import("../vim/vim.zig");
 const tabs = @import("tabs.zig");
 const syntax = @import("../syntax/syntax.zig");
 const FindBar = @import("find_bar.zig").FindBar;
+const Footer = @import("footer.zig").Footer;
 const terminal = @import("../terminal/terminal.zig");
 const TermPanel = @import("../terminal/term_view.zig").TermPanel;
 
@@ -19,40 +20,96 @@ const Cx = gooey.Cx;
 
 const padding: f32 = 16;
 
+/// Exact geometry of `EditorPanel`'s stacked regions for one frame.
+pub const Layout = struct {
+    left: f32,
+    width: f32,
+    fill: bool,
+    top: f32,
+    editor_h: f32,
+    term_h: f32,
+    footer_h: f32,
+    term_rect: ?terminal.Rect,
+};
+
+pub fn computeLayout(
+    panel_w: f32,
+    panel_h: f32,
+    sidebar_open: bool,
+    tab_count: u8,
+    term_open: bool,
+    term_requested_h: f32,
+) Layout {
+    const left: f32 = if (sidebar_open) 0 else theme.inset;
+    const width = @max(0, panel_w - theme.inset - left);
+    // No file open: the container takes the tab bar's row too (not under the hidden sidebar's buttons).
+    const fill = tab_count == 0 and sidebar_open;
+    const top: f32 = if (fill) theme.inset else theme.titlebar_height;
+    const footer_h = theme.footer_height;
+    const below = @max(0, panel_h - top - footer_h);
+    // The editor keeps at least `terminal.min_editor`; the terminal gets the rest it asked for.
+    const max_term = @max(terminal.min_height, below - terminal.min_editor - theme.inset);
+    const avail_term = @max(0, below - theme.inset);
+    const term_h: f32 = if (term_open) @min(avail_term, std.math.clamp(term_requested_h, terminal.min_height, max_term)) else 0;
+    const editor_h = if (term_open) @max(0, below - term_h - theme.inset) else below;
+    const term_rect: ?terminal.Rect = if (term_open) .{
+        .x = (if (sidebar_open) theme.sidebar_width else 0) + left,
+        .y = top + editor_h + theme.inset,
+        .w = width,
+        .h = term_h,
+    } else null;
+    return .{
+        .left = left,
+        .width = width,
+        .fill = fill,
+        .top = top,
+        .editor_h = editor_h,
+        .term_h = term_h,
+        .footer_h = footer_h,
+        .term_rect = term_rect,
+    };
+}
+
+/// Syncs `s.lsp` with the active tab safely, handling `tabs.untitled` and empty trees
+/// without indexing `s.paths[t.node]` out of bounds.
+pub fn syncActiveTab(s: *AppState) void {
+    if (s.tabs.active()) |t| {
+        if (t.node == tabs.untitled) {
+            s.lsp.syncActiveFile(t.untitledName(), "");
+        } else if (t.node < s.tree.node_count) {
+            s.lsp.syncActiveFile(s.tabName(t), s.paths[t.node]);
+        } else {
+            s.lsp.syncActiveFile(null, null);
+        }
+    } else {
+        s.lsp.syncActiveFile(null, null);
+    }
+}
+
 /// The area right of the sidebar; insets the container on every side the
 /// window edge touches (the left too once the sidebar is hidden). The shown
 /// tab's terminal (⌘J) sits below it in a container of its own, the inset
-/// between them a divider to drag, with a grip and the ↕ pointer.
+/// between them a divider to drag, with a grip and the ↕ pointer; the calm
+/// status footer sits at the bottom.
 pub const EditorPanel = struct {
     width: f32,
     height: f32,
 
     pub fn render(self: @This(), cx: *Cx) void {
         const s = cx.state(AppState);
-        const left: f32 = if (s.sidebar_open) 0 else theme.inset;
-        const width = self.width - theme.inset - left;
-        // No file open: the container takes the tab bar's row too (not under the hidden sidebar's buttons).
-        const fill = s.tabs.count == 0 and s.sidebar_open;
-        const top: f32 = if (fill) theme.inset else theme.titlebar_height;
-        const below = self.height - top - theme.inset;
+        syncActiveTab(s);
         const term = terminal.slot(s).open;
-        // The editor keeps at least 120pt; the terminal gets the rest it asked for.
-        const term_h: f32 = if (term) std.math.clamp(s.term.height, terminal.min_height, @max(terminal.min_height, below - 120 - theme.inset)) else 0;
-        const editor_h = if (term) below - term_h - theme.inset else below;
-        if (term) s.term.rect = .{
-            .x = (if (s.sidebar_open) theme.sidebar_width else 0) + left,
-            .y = top + editor_h + theme.inset,
-            .w = width,
-            .h = term_h,
-        };
+        const l = computeLayout(self.width, self.height, s.sidebar_open, s.tabs.count, term, s.term.height);
+        if (l.term_rect) |r| s.term.rect = r;
         cx.render(ui.box(.{ .width = self.width, .height = self.height }, .{
-            ui.when(!fill, .{TabBar{ .width = self.width }}),
+            ui.when(!l.fill, .{TabBar{ .width = self.width }}),
             ui.box(.{
-                .padding = .{ .each = .{ .top = if (fill) theme.inset else 0, .right = theme.inset, .bottom = theme.inset, .left = left } },
+                .padding = .{ .each = .{ .top = if (l.fill) theme.inset else 0, .right = theme.inset, .bottom = 0, .left = l.left } },
             }, .{
-                Container{ .width = width, .height = editor_h },
-                ui.when(term, .{ Divider{ .width = width }, TermPanel{ .width = width, .height = term_h } }),
+                Container{ .width = l.width, .height = l.editor_h },
+                ui.when(term, .{ Divider{ .width = l.width }, TermPanel{ .width = l.width, .height = l.term_h } }),
             }),
+            Footer{ .width = self.width, .left = l.left },
         }));
     }
 };
@@ -116,11 +173,11 @@ const Container = struct {
                 .width = self.width - 2,
                 .soft_wrap = s.settings.soft_wrap,
                 .show_line_numbers = s.settings.line_numbers,
-                .height = self.height - 2 - theme.editor_top - padding,
+                .height = @max(0, self.height - 2 - theme.editor_top - padding),
                 .highlighter = if (tab) |t| syntax.forName(s.tabName(t)) else null,
                 // Room for four digits at any zoom, within gooey's gutter cap.
                 .gutter_width = @min(gooey.widgets.code_editor_state.MAX_GUTTER_WIDTH, 48 * s.settings.font_size / theme.mono_font_size),
-                .language_mode = "Zig",
+                .language_mode = if (s.lsp.language_display.len > 0) s.lsp.language_display else "Plain Text",
                 .current_line_background = theme.color.current_line,
                 .current_line_number_color = theme.color.foreground,
                 .cursor_color = theme.color.primary,
@@ -134,6 +191,7 @@ const Container = struct {
 /// Once the editor exists: vim's block cursor, the caret glide, a new one's text (its view
 /// follows next frame), the focus it inherits.
 fn prepare(s: *AppState, g: *gooey.Window, ce: *gooey.widgets.CodeEditorState, id: []const u8) void {
+    if (s.settings.vim_mode and vim.vim.visual() and !ce.text_area.hasSelection()) vim.vim.mode = .normal;
     ce.text_area.cursor_block = s.settings.vim_mode and vim.vim.mode == .normal;
     ce.text_area.cursor_glide = s.settings.smooth_caret;
     if (s.tabs.active()) |t| if (t.pending != null) {
@@ -144,4 +202,98 @@ fn prepare(s: *AppState, g: *gooey.Window, ce: *gooey.widgets.CodeEditorState, i
         s.tabs.focus = false;
         g.focusWidget(id);
     }
+}
+
+test "editor panel layout math with footer and terminal" {
+    // 1. Sidebar open, tab open, terminal closed.
+    const a = computeLayout(1020, 820, true, 1, false, 260);
+    try std.testing.expect(!a.fill);
+    try std.testing.expectEqual(@as(f32, 0), a.left);
+    try std.testing.expectEqual(@as(f32, 1020 - theme.inset), a.width);
+    try std.testing.expectEqual(theme.titlebar_height, a.top);
+    try std.testing.expectEqual(@as(f32, 820 - theme.titlebar_height - theme.footer_height), a.editor_h);
+    try std.testing.expectEqual(@as(f32, 0), a.term_h);
+    try std.testing.expectEqual(@as(?terminal.Rect, null), a.term_rect);
+
+    // 2. Sidebar open, tab open, terminal open: exact vertical sum and divider alignment.
+    const b = computeLayout(1020, 820, true, 1, true, 260);
+    try std.testing.expectEqual(@as(f32, 820), b.top + b.editor_h + theme.inset + b.term_h + b.footer_h);
+    const br = b.term_rect.?;
+    try std.testing.expectEqual(theme.sidebar_width, br.x);
+    try std.testing.expectEqual(b.top + b.editor_h + theme.inset, br.y);
+    try std.testing.expectEqual(@as(f32, 820 - theme.footer_height), br.y + br.h);
+
+    // 3. Sidebar open, no tabs (`fill` mode), terminal open.
+    const c = computeLayout(1020, 820, true, 0, true, 260);
+    try std.testing.expect(c.fill);
+    try std.testing.expectEqual(theme.inset, c.top);
+    try std.testing.expectEqual(@as(f32, 820), c.top + c.editor_h + theme.inset + c.term_h + c.footer_h);
+    try std.testing.expectEqual(@as(f32, 820 - theme.footer_height), c.term_rect.?.y + c.term_rect.?.h);
+
+    // 4. Sidebar hidden, tab open, terminal open: left inset mirrors right inset.
+    const d = computeLayout(1280, 820, false, 1, true, 260);
+    try std.testing.expect(!d.fill);
+    try std.testing.expectEqual(theme.inset, d.left);
+    try std.testing.expectEqual(@as(f32, 1280 - 2 * theme.inset), d.width);
+    try std.testing.expectEqual(theme.inset, d.term_rect.?.x);
+    try std.testing.expectEqual(@as(f32, 820), d.top + d.editor_h + theme.inset + d.term_h + d.footer_h);
+
+    // 5. Large requested terminal height clamps so editor keeps at least `terminal.min_editor`.
+    const e = computeLayout(720, 480, false, 1, true, 999);
+    try std.testing.expectEqual(terminal.min_editor, e.editor_h);
+    try std.testing.expectEqual(@as(f32, 480), e.top + e.editor_h + theme.inset + e.term_h + e.footer_h);
+    try std.testing.expectEqual(@as(f32, 480 - theme.footer_height), e.term_rect.?.y + e.term_rect.?.h);
+}
+
+test "syncActiveTab handles untitled tabs, real files, and empty state safely" {
+    var s = AppState{};
+
+    // No open tabs -> no active file in LSP status view.
+    syncActiveTab(&s);
+    const none_view = s.lsp.statusView();
+    try std.testing.expect(!none_view.has_file);
+    try std.testing.expectEqualStrings("", none_view.language_display);
+
+    // Open two untitled tabs (`Untitled` and `Untitled 2`) with `tabs.untitled` sentinel.
+    const first_untitled = s.tabs.insert(tabs.untitled).?;
+    s.tabs.current = first_untitled;
+    syncActiveTab(&s);
+    const first_view = s.lsp.statusView();
+    try std.testing.expect(first_view.has_file);
+    try std.testing.expectEqualStrings("plaintext", first_view.language_id);
+    try std.testing.expectEqualStrings("Plain Text", first_view.language_display);
+    try std.testing.expectEqualStrings("", first_view.server_name);
+    try std.testing.expectEqual(@as(u32, 0), first_view.diagnostics.total());
+
+    const second_untitled = s.tabs.insert(tabs.untitled).?;
+    s.tabs.current = second_untitled;
+    syncActiveTab(&s);
+    try std.testing.expectEqualStrings("Untitled 2", s.lsp.activeName());
+    try std.testing.expectEqualStrings("", s.lsp.activePath());
+    try std.testing.expectEqualStrings("Plain Text", s.lsp.statusView().language_display);
+
+    // Add a real Zig file node and attach diagnostics to it.
+    const root_node = s.add(null, "proj", "/tmp/proj", true).?;
+    const zig_node = s.add(root_node, "main.zig", "/tmp/proj/main.zig", false).?;
+    s.lsp.setDiagnostics("file:///tmp/proj/main.zig", .{ .errors = 1, .warnings = 2 });
+
+    const zig_tab = s.tabs.insert(zig_node).?;
+    s.tabs.current = zig_tab;
+    syncActiveTab(&s);
+    const zig_view = s.lsp.statusView();
+    try std.testing.expect(zig_view.has_file);
+    try std.testing.expectEqualStrings("zig", zig_view.language_id);
+    try std.testing.expectEqualStrings("Zig", zig_view.language_display);
+    try std.testing.expectEqualStrings("zls", zig_view.server_name);
+    try std.testing.expectEqual(@as(u32, 1), zig_view.diagnostics.errors);
+    try std.testing.expectEqual(@as(u32, 2), zig_view.diagnostics.warnings);
+
+    // Switching back to "Untitled 2" clears active diagnostics and resets language safely.
+    s.tabs.current = second_untitled;
+    syncActiveTab(&s);
+    const back_view = s.lsp.statusView();
+    try std.testing.expect(back_view.has_file);
+    try std.testing.expectEqualStrings("Plain Text", back_view.language_display);
+    try std.testing.expectEqualStrings("", back_view.server_name);
+    try std.testing.expectEqual(@as(u32, 0), back_view.diagnostics.total());
 }
