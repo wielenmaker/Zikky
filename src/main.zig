@@ -130,6 +130,7 @@ test {
     _ = @import("terminal/term_wheel.zig");
     _ = @import("terminal/term_select.zig");
     _ = @import("tree/new_file.zig");
+    _ = @import("tree/swipe.zig");
     _ = @import("tree/watch.zig");
 }
 

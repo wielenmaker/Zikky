@@ -164,6 +164,17 @@ pub const MouseEvent = struct {
     modifiers: Modifiers,
 };
 
+/// Trackpad / continuous-scroll gesture phase (mirrors AppKit `NSEventPhase`).
+pub const ScrollPhase = enum(u8) {
+    none = 0,
+    may_begin,
+    began,
+    stationary,
+    changed,
+    ended,
+    cancelled,
+};
+
 pub const ScrollEvent = struct {
     position: geometry.Point(f64),
     delta: geometry.Point(f64),
@@ -172,6 +183,10 @@ pub const ScrollEvent = struct {
     time_us: i64 = 0,
     /// A trackpad or other precise device (continuous motion, not notches).
     precise: bool = false,
+    /// Active finger gesture phase; `.none` for notched wheels or backends without phases.
+    phase: ScrollPhase = .none,
+    /// Post-lift inertia phase; non-`.none` means fingers have lifted.
+    momentum_phase: ScrollPhase = .none,
 };
 
 pub const KeyEvent = struct {
