@@ -86,7 +86,7 @@ pub const AppState = struct {
     }
 
     pub fn tabName(self: *const AppState, t: *const tabs.Tab) []const u8 {
-        return if (t.node == tabs.untitled) "Untitled" else self.names[t.node];
+        return if (t.node == tabs.untitled) t.untitledName() else self.names[t.node];
     }
 
     /// The shown editor.

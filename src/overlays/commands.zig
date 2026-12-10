@@ -25,6 +25,7 @@ pub const Command = struct {
 };
 
 pub const root = [_]Command{
+    .{ .title = "New File", .shortcut = .new_file, .run = tab_actions.newFile },
     .{ .title = "Find File…", .shortcut = .quick_open, .run = picker.open },
     .{ .title = "Open File…", .shortcut = .open_file, .run = workspace.openFile },
     .{ .title = "Open Folder…", .shortcut = .open_folder, .run = workspace.openFolder },
