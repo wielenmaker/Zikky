@@ -268,7 +268,7 @@ pub fn capture(s: *AppState, g: *gooey.Window, event: gooey.input.InputEvent) bo
 
     const over_sidebar = s.sidebar_open and e.position.x >= 0 and e.position.x < theme.sidebar_width;
     const over_terminal = terminal.shown(s) != null and rectContains(s.term.rect, e.position);
-    const over_editor = !over_sidebar and !over_terminal and e.position.y >= theme.titlebar_height and e.position.x >= theme.inset;
+    const over_editor = isOverEditor(e.position, g.height, over_sidebar, over_terminal);
 
     const result = detector.handle(e, .{
         .sidebar_open = s.sidebar_open,
@@ -302,6 +302,19 @@ fn hasModifiers(m: gooey.input.Modifiers) bool {
 fn isEditorScrolledX(s: *AppState, g: *gooey.Window) bool {
     const ce = s.editor(g) orelse return false;
     return ce.text_area.scroll_offset_x > 0.5 or ce.text_area.scroll_target_x > 0.5;
+}
+
+/// Whether `pos` lies inside the editor region (below the titlebar/tab bar,
+/// above the status footer, and outside the sidebar and terminal).
+pub fn isOverEditor(
+    pos: gooey.core.Point(f64),
+    window_height: f32,
+    over_sidebar: bool,
+    over_terminal: bool,
+) bool {
+    if (over_sidebar or over_terminal) return false;
+    const footer_top: f64 = @max(0.0, @as(f64, window_height) - @as(f64, theme.footer_height));
+    return pos.x >= theme.inset and pos.y >= theme.titlebar_height and pos.y < footer_top;
 }
 
 fn rectContains(r: terminal.Rect, p: gooey.core.Point(f64)) bool {
@@ -556,4 +569,24 @@ test "zero-delta began, stationary pause, cancelled gesture, and resetGesture pr
     // resetGesture clears partial progress while keeping cooldown active.
     d.resetGesture();
     try std.testing.expectEqual(Result{}, d.handle(scrollEv(80, 0, .began, .none, 1_100_000), closed));
+}
+
+test "isOverEditor excludes footer, titlebar, sidebar, and terminal regions" {
+    const win_h: f32 = 820;
+    const footer_y: f64 = @as(f64, win_h) - @as(f64, theme.footer_height);
+
+    // Inside editor bounds.
+    try std.testing.expect(isOverEditor(.{ .x = 200, .y = 200 }, win_h, false, false));
+    try std.testing.expect(isOverEditor(.{ .x = theme.inset, .y = theme.titlebar_height }, win_h, false, false));
+    try std.testing.expect(isOverEditor(.{ .x = 200, .y = footer_y - 0.5 }, win_h, false, false));
+
+    // Over the status footer: not over editor (so swipe-right still reveals sidebar even if editor scrolled).
+    try std.testing.expect(!isOverEditor(.{ .x = 200, .y = footer_y }, win_h, false, false));
+    try std.testing.expect(!isOverEditor(.{ .x = 200, .y = win_h - 4 }, win_h, false, false));
+
+    // Over titlebar, left inset, sidebar, or terminal: not over editor.
+    try std.testing.expect(!isOverEditor(.{ .x = 200, .y = theme.titlebar_height - 1 }, win_h, false, false));
+    try std.testing.expect(!isOverEditor(.{ .x = theme.inset - 1, .y = 200 }, win_h, false, false));
+    try std.testing.expect(!isOverEditor(.{ .x = 200, .y = 200 }, win_h, true, false));
+    try std.testing.expect(!isOverEditor(.{ .x = 200, .y = 200 }, win_h, false, true));
 }

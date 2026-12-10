@@ -70,6 +70,22 @@ pub fn computeLayout(
     };
 }
 
+/// Syncs `s.lsp` with the active tab safely, handling `tabs.untitled` and empty trees
+/// without indexing `s.paths[t.node]` out of bounds.
+pub fn syncActiveTab(s: *AppState) void {
+    if (s.tabs.active()) |t| {
+        if (t.node == tabs.untitled) {
+            s.lsp.syncActiveFile(t.untitledName(), "");
+        } else if (t.node < s.tree.node_count) {
+            s.lsp.syncActiveFile(s.tabName(t), s.paths[t.node]);
+        } else {
+            s.lsp.syncActiveFile(null, null);
+        }
+    } else {
+        s.lsp.syncActiveFile(null, null);
+    }
+}
+
 /// The area right of the sidebar; insets the container on every side the
 /// window edge touches (the left too once the sidebar is hidden). The shown
 /// tab's terminal (⌘J) sits below it in a container of its own, the inset
@@ -81,12 +97,7 @@ pub const EditorPanel = struct {
 
     pub fn render(self: @This(), cx: *Cx) void {
         const s = cx.state(AppState);
-        if (s.tabs.active()) |t| {
-            const path = if (t.node == tabs.untitled) "" else s.paths[t.node];
-            s.lsp.syncActiveFile(s.tabName(t), path);
-        } else {
-            s.lsp.syncActiveFile(null, null);
-        }
+        syncActiveTab(s);
         const term = terminal.slot(s).open;
         const l = computeLayout(self.width, self.height, s.sidebar_open, s.tabs.count, term, s.term.height);
         if (l.term_rect) |r| s.term.rect = r;
@@ -232,4 +243,57 @@ test "editor panel layout math with footer and terminal" {
     try std.testing.expectEqual(terminal.min_editor, e.editor_h);
     try std.testing.expectEqual(@as(f32, 480), e.top + e.editor_h + theme.inset + e.term_h + e.footer_h);
     try std.testing.expectEqual(@as(f32, 480 - theme.footer_height), e.term_rect.?.y + e.term_rect.?.h);
+}
+
+test "syncActiveTab handles untitled tabs, real files, and empty state safely" {
+    var s = AppState{};
+
+    // No open tabs -> no active file in LSP status view.
+    syncActiveTab(&s);
+    const none_view = s.lsp.statusView();
+    try std.testing.expect(!none_view.has_file);
+    try std.testing.expectEqualStrings("", none_view.language_display);
+
+    // Open two untitled tabs (`Untitled` and `Untitled 2`) with `tabs.untitled` sentinel.
+    const first_untitled = s.tabs.insert(tabs.untitled).?;
+    s.tabs.current = first_untitled;
+    syncActiveTab(&s);
+    const first_view = s.lsp.statusView();
+    try std.testing.expect(first_view.has_file);
+    try std.testing.expectEqualStrings("plaintext", first_view.language_id);
+    try std.testing.expectEqualStrings("Plain Text", first_view.language_display);
+    try std.testing.expectEqualStrings("", first_view.server_name);
+    try std.testing.expectEqual(@as(u32, 0), first_view.diagnostics.total());
+
+    const second_untitled = s.tabs.insert(tabs.untitled).?;
+    s.tabs.current = second_untitled;
+    syncActiveTab(&s);
+    try std.testing.expectEqualStrings("Untitled 2", s.lsp.activeName());
+    try std.testing.expectEqualStrings("", s.lsp.activePath());
+    try std.testing.expectEqualStrings("Plain Text", s.lsp.statusView().language_display);
+
+    // Add a real Zig file node and attach diagnostics to it.
+    const root_node = s.add(null, "proj", "/tmp/proj", true).?;
+    const zig_node = s.add(root_node, "main.zig", "/tmp/proj/main.zig", false).?;
+    s.lsp.setDiagnostics("file:///tmp/proj/main.zig", .{ .errors = 1, .warnings = 2 });
+
+    const zig_tab = s.tabs.insert(zig_node).?;
+    s.tabs.current = zig_tab;
+    syncActiveTab(&s);
+    const zig_view = s.lsp.statusView();
+    try std.testing.expect(zig_view.has_file);
+    try std.testing.expectEqualStrings("zig", zig_view.language_id);
+    try std.testing.expectEqualStrings("Zig", zig_view.language_display);
+    try std.testing.expectEqualStrings("zls", zig_view.server_name);
+    try std.testing.expectEqual(@as(u32, 1), zig_view.diagnostics.errors);
+    try std.testing.expectEqual(@as(u32, 2), zig_view.diagnostics.warnings);
+
+    // Switching back to "Untitled 2" clears active diagnostics and resets language safely.
+    s.tabs.current = second_untitled;
+    syncActiveTab(&s);
+    const back_view = s.lsp.statusView();
+    try std.testing.expect(back_view.has_file);
+    try std.testing.expectEqualStrings("Plain Text", back_view.language_display);
+    try std.testing.expectEqualStrings("", back_view.server_name);
+    try std.testing.expectEqual(@as(u32, 0), back_view.diagnostics.total());
 }
