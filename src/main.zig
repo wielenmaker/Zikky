@@ -120,6 +120,7 @@ test {
     _ = @import("overlays/fuzzy.zig");
     _ = @import("editor/find.zig");
     _ = @import("editor/indent.zig");
+    _ = @import("editor/pairs.zig");
     _ = @import("overlays/palette.zig");
     _ = @import("shortcuts/combo.zig");
     _ = @import("terminal/term_wheel.zig");
