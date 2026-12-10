@@ -4,7 +4,8 @@
 //! `phase` (`may_begin` -> `began` -> `changed` -> `ended`/`cancelled`) and
 //! post-lift `momentum_phase`. Swiping right (`delta.x > 0`, content moving
 //! right past the left edge) reveals the sidebar when it is closed; swiping
-//! left (`delta.x < 0`) over an open sidebar hides it.
+//! left (`delta.x < 0`) hides it—both over the sidebar and over the editor
+//! whenever the editor has no horizontal scroll overflow to consume.
 //!
 //! When no folder is open (`s.noFolder()`), swipes are silently ignored so
 //! accidental trackpad gestures never pop up the modal folder alert (`⌘\` or
@@ -20,11 +21,11 @@ const terminal = @import("../terminal/terminal.zig");
 const ScrollEvent = gooey.input.ScrollEvent;
 
 /// Net horizontal trackpad travel (in points) required to toggle the sidebar.
-pub const trigger_threshold: f64 = 64.0;
+pub const trigger_threshold: f64 = 36.0;
 /// Travel (in points) before locking a gesture as horizontal vs rejected.
-pub const axis_lock_distance: f64 = 16.0;
+pub const axis_lock_distance: f64 = 10.0;
 /// Horizontal travel must be at least this multiple of vertical travel.
-pub const horizontal_ratio: f64 = 2.0;
+pub const horizontal_ratio: f64 = 1.5;
 /// Minimum interval after a trigger before another swipe can toggle again.
 pub const cooldown_us: i64 = 350_000;
 /// Gap that starts a new gesture when events carry no AppKit phase.
@@ -43,6 +44,8 @@ pub const Context = struct {
     over_sidebar: bool,
     /// The editor under the pointer is scrolled horizontally away from column 0.
     editor_scrolled_x: bool,
+    /// The editor under the pointer can scroll horizontally (unwrapped long lines).
+    editor_can_scroll_x: bool = false,
 };
 
 pub const Result = struct {
@@ -118,7 +121,7 @@ pub const Detector = struct {
             },
             .stationary => {
                 self.last_event_us = e.time_us;
-                return .{ .consume = self.state == .triggered };
+                return .{ .consume = self.state == .triggered or self.state == .horizontal };
             },
             .changed => {
                 if (self.state == .idle) self.beginGesture(ctx, e.time_us);
@@ -157,7 +160,7 @@ pub const Detector = struct {
             self.state = .tracking;
             self.target = .open;
         } else {
-            if (!ctx.over_sidebar) {
+            if (!ctx.over_sidebar and ctx.editor_can_scroll_x) {
                 self.state = .rejected;
                 return;
             }
@@ -180,7 +183,7 @@ pub const Detector = struct {
             self.state = .rejected;
             return .{};
         }
-        if (self.target == .close and !ctx.sidebar_open) {
+        if (self.target == .close and (!ctx.sidebar_open or (!ctx.over_sidebar and ctx.editor_can_scroll_x))) {
             self.state = .rejected;
             return .{};
         }
@@ -232,7 +235,7 @@ pub const Detector = struct {
             };
         }
 
-        return .{};
+        return .{ .consume = self.state == .horizontal };
     }
 
     fn inCooldown(self: *const Detector, now_us: i64) bool {
@@ -275,6 +278,7 @@ pub fn capture(s: *AppState, g: *gooey.Window, event: gooey.input.InputEvent) bo
         .has_folder = !s.noFolder(),
         .over_sidebar = over_sidebar,
         .editor_scrolled_x = over_editor and isEditorScrolledX(s, g),
+        .editor_can_scroll_x = over_editor and editorCanScrollX(s, g),
     });
 
     switch (result.action) {
@@ -302,6 +306,13 @@ fn hasModifiers(m: gooey.input.Modifiers) bool {
 fn isEditorScrolledX(s: *AppState, g: *gooey.Window) bool {
     const ce = s.editor(g) orelse return false;
     return ce.text_area.scroll_offset_x > 0.5 or ce.text_area.scroll_target_x > 0.5;
+}
+
+fn editorCanScrollX(s: *AppState, g: *gooey.Window) bool {
+    const ce = s.editor(g) orelse return false;
+    const ta = &ce.text_area;
+    if (ta.soft_wrap) return false;
+    return ta.content_width + 2 > ta.bounds.width + 0.5;
 }
 
 /// Whether `pos` lies inside the editor region (below the titlebar/tab bar,
@@ -350,11 +361,13 @@ test "swipe right opens closed sidebar past threshold and triggers once per gest
     const closed: Context = .{ .sidebar_open = false, .has_folder = true, .over_sidebar = false, .editor_scrolled_x = false };
 
     try std.testing.expectEqual(Result{}, d.handle(scrollEv(0, 0, .may_begin, .none, 1000), closed));
-    try std.testing.expectEqual(Result{}, d.handle(scrollEv(20, 1, .began, .none, 2000), closed));
-    try std.testing.expectEqual(Result{}, d.handle(scrollEv(20, 1, .changed, .none, 10_000), closed));
-    try std.testing.expectEqual(Result{}, d.handle(scrollEv(20, 1, .changed, .none, 18_000), closed));
+    // Below axis_lock_distance (10pt): tracking, not consumed yet.
+    try std.testing.expectEqual(Result{}, d.handle(scrollEv(8, 1, .began, .none, 2000), closed));
+    // Past axis_lock_distance (10pt) with horizontal dominance: locked and consumed to avoid vertical jitter.
+    try std.testing.expectEqual(Result{ .consume = true }, d.handle(scrollEv(12, 2, .changed, .none, 10_000), closed));
+    try std.testing.expectEqual(Result{ .consume = true }, d.handle(scrollEv(12, 2, .changed, .none, 18_000), closed));
 
-    // Crossing 64pt triggers open_sidebar and consumes the event.
+    // Crossing 36pt triggers open_sidebar and consumes the event.
     const triggered = d.handle(scrollEv(10, 0, .changed, .none, 26_000), closed);
     try std.testing.expectEqual(Action.open_sidebar, triggered.action);
     try std.testing.expect(triggered.consume);
@@ -387,8 +400,8 @@ test "sub-threshold horizontal swipe does not trigger" {
     var d: Detector = .{};
     const closed: Context = .{ .sidebar_open = false, .has_folder = true, .over_sidebar = false, .editor_scrolled_x = false };
 
-    try std.testing.expectEqual(Result{}, d.handle(scrollEv(25, 0, .began, .none, 1000), closed));
-    try std.testing.expectEqual(Result{}, d.handle(scrollEv(30, 0, .changed, .none, 9000), closed));
+    try std.testing.expectEqual(Result{ .consume = true }, d.handle(scrollEv(15, 0, .began, .none, 1000), closed));
+    try std.testing.expectEqual(Result{ .consume = true }, d.handle(scrollEv(15, 0, .changed, .none, 9000), closed));
     try std.testing.expectEqual(Result{}, d.handle(scrollEv(0, 0, .ended, .none, 17_000), closed));
 }
 
@@ -432,8 +445,8 @@ test "horizontally scrolled editor blocks reveal even when coasting back to colu
     try std.testing.expectEqual(Result{}, d.handle(scrollEv(0, 0, .none, .ended, 49_000), at_zero));
 
     // A fresh swipe started at column 0 now succeeds.
-    try std.testing.expectEqual(Result{}, d.handle(scrollEv(35, 0, .began, .none, 100_000), at_zero));
-    const res = d.handle(scrollEv(35, 0, .changed, .none, 108_000), at_zero);
+    try std.testing.expectEqual(Result{ .consume = true }, d.handle(scrollEv(20, 0, .began, .none, 100_000), at_zero));
+    const res = d.handle(scrollEv(20, 0, .changed, .none, 108_000), at_zero);
     try std.testing.expectEqual(Action.open_sidebar, res.action);
     try std.testing.expect(res.consume);
 }
@@ -453,19 +466,19 @@ test "cooldown prevents rapid back-to-back toggles" {
     const over_bar: Context = .{ .sidebar_open = true, .has_folder = true, .over_sidebar = true, .editor_scrolled_x = false };
 
     // First swipe opens at t = 1_000_000.
-    try std.testing.expectEqual(Result{}, d.handle(scrollEv(35, 0, .began, .none, 990_000), closed));
-    const open_res = d.handle(scrollEv(35, 0, .changed, .none, 1_000_000), closed);
+    try std.testing.expectEqual(Result{ .consume = true }, d.handle(scrollEv(20, 0, .began, .none, 990_000), closed));
+    const open_res = d.handle(scrollEv(20, 0, .changed, .none, 1_000_000), closed);
     try std.testing.expectEqual(Action.open_sidebar, open_res.action);
     _ = d.handle(scrollEv(0, 0, .ended, .none, 1_010_000), over_bar);
 
     // Immediate swipe left at t = 1_100_000 (100ms < 350ms cooldown) is blocked.
-    try std.testing.expectEqual(Result{}, d.handle(scrollEv(-40, 0, .began, .none, 1_100_000), over_bar));
-    try std.testing.expectEqual(Result{}, d.handle(scrollEv(-40, 0, .changed, .none, 1_108_000), over_bar));
+    try std.testing.expectEqual(Result{}, d.handle(scrollEv(-25, 0, .began, .none, 1_100_000), over_bar));
+    try std.testing.expectEqual(Result{}, d.handle(scrollEv(-25, 0, .changed, .none, 1_108_000), over_bar));
     try std.testing.expectEqual(Result{}, d.handle(scrollEv(0, 0, .ended, .none, 1_116_000), over_bar));
 
     // After cooldown elapses (t = 1_400_000 >= 1_350_000), swipe left over sidebar closes it.
-    try std.testing.expectEqual(Result{}, d.handle(scrollEv(-40, 0, .began, .none, 1_400_000), over_bar));
-    const close_res = d.handle(scrollEv(-40, 0, .changed, .none, 1_408_000), over_bar);
+    try std.testing.expectEqual(Result{ .consume = true }, d.handle(scrollEv(-20, 0, .began, .none, 1_400_000), over_bar));
+    const close_res = d.handle(scrollEv(-20, 0, .changed, .none, 1_408_000), over_bar);
     try std.testing.expectEqual(Action.close_sidebar, close_res.action);
     try std.testing.expect(close_res.consume);
 }
@@ -479,19 +492,27 @@ test "noFolder silently ignores swipe right" {
     try std.testing.expectEqual(Result{}, d.handle(scrollEv(0, 0, .ended, .none, 17_000), no_folder));
 }
 
-test "swipe left closes only when started over sidebar, never over editor" {
+test "swipe left closes over editor when no horizontal overflow, and over sidebar always" {
     var d: Detector = .{};
-    const open_over_editor: Context = .{ .sidebar_open = true, .has_folder = true, .over_sidebar = false, .editor_scrolled_x = false };
-    const open_over_sidebar: Context = .{ .sidebar_open = true, .has_folder = true, .over_sidebar = true, .editor_scrolled_x = false };
+    const editor_overflow: Context = .{ .sidebar_open = true, .has_folder = true, .over_sidebar = false, .editor_scrolled_x = false, .editor_can_scroll_x = true };
+    const editor_wrapped: Context = .{ .sidebar_open = true, .has_folder = true, .over_sidebar = false, .editor_scrolled_x = false, .editor_can_scroll_x = false };
+    const open_over_sidebar: Context = .{ .sidebar_open = true, .has_folder = true, .over_sidebar = true, .editor_scrolled_x = false, .editor_can_scroll_x = true };
 
-    // Over editor: swipe left is horizontal editor scrolling, never closes sidebar.
-    try std.testing.expectEqual(Result{}, d.handle(scrollEv(-40, 0, .began, .none, 1000), open_over_editor));
-    try std.testing.expectEqual(Result{}, d.handle(scrollEv(-50, 0, .changed, .none, 9000), open_over_editor));
-    try std.testing.expectEqual(Result{}, d.handle(scrollEv(0, 0, .ended, .none, 17_000), open_over_editor));
+    // Over unwrapped overflowing editor: swipe left scrolls horizontally, never closes sidebar.
+    try std.testing.expectEqual(Result{}, d.handle(scrollEv(-25, 0, .began, .none, 1000), editor_overflow));
+    try std.testing.expectEqual(Result{}, d.handle(scrollEv(-25, 0, .changed, .none, 9000), editor_overflow));
+    try std.testing.expectEqual(Result{}, d.handle(scrollEv(0, 0, .ended, .none, 17_000), editor_overflow));
 
-    // Over sidebar: swipe left closes sidebar.
-    try std.testing.expectEqual(Result{}, d.handle(scrollEv(-35, 0, .began, .none, 50_000), open_over_sidebar));
-    const res = d.handle(scrollEv(-35, 0, .changed, .none, 58_000), open_over_sidebar);
+    // Over editor with no horizontal overflow (e.g. soft_wrap on): swipe left closes sidebar.
+    try std.testing.expectEqual(Result{ .consume = true }, d.handle(scrollEv(-20, 0, .began, .none, 50_000), editor_wrapped));
+    const close_editor = d.handle(scrollEv(-20, 0, .changed, .none, 58_000), editor_wrapped);
+    try std.testing.expectEqual(Action.close_sidebar, close_editor.action);
+    try std.testing.expect(close_editor.consume);
+    _ = d.handle(scrollEv(0, 0, .ended, .none, 66_000), editor_wrapped);
+
+    // Over sidebar: swipe left closes sidebar even when editor overflows horizontally.
+    try std.testing.expectEqual(Result{ .consume = true }, d.handle(scrollEv(-20, 0, .began, .none, 500_000), open_over_sidebar));
+    const res = d.handle(scrollEv(-20, 0, .changed, .none, 508_000), open_over_sidebar);
     try std.testing.expectEqual(Action.close_sidebar, res.action);
     try std.testing.expect(res.consume);
 }
@@ -518,8 +539,8 @@ test "phase-less precise scroll fallback uses gap segmentation and cooldown" {
     const closed: Context = .{ .sidebar_open = false, .has_folder = true, .over_sidebar = false, .editor_scrolled_x = false };
     const over_bar: Context = .{ .sidebar_open = true, .has_folder = true, .over_sidebar = true, .editor_scrolled_x = false };
 
-    try std.testing.expectEqual(Result{}, d.handle(scrollEv(35, 0, .none, .none, 1_000_000), closed));
-    const open_res = d.handle(scrollEv(35, 0, .none, .none, 1_016_000), closed);
+    try std.testing.expectEqual(Result{ .consume = true }, d.handle(scrollEv(20, 0, .none, .none, 1_000_000), closed));
+    const open_res = d.handle(scrollEv(20, 0, .none, .none, 1_016_000), closed);
     try std.testing.expectEqual(Action.open_sidebar, open_res.action);
     try std.testing.expect(open_res.consume);
 
@@ -542,7 +563,7 @@ test "reversing past origin after horizontal lock rejects back-and-forth wiggles
     const closed: Context = .{ .sidebar_open = false, .has_folder = true, .over_sidebar = false, .editor_scrolled_x = false };
 
     // Lock horizontal rightward (+20pt), then reverse past origin (-25pt), then swipe right (+100pt).
-    try std.testing.expectEqual(Result{}, d.handle(scrollEv(20, 0, .began, .none, 1000), closed));
+    try std.testing.expectEqual(Result{ .consume = true }, d.handle(scrollEv(20, 0, .began, .none, 1000), closed));
     try std.testing.expectEqual(Result{}, d.handle(scrollEv(-25, 0, .changed, .none, 9000), closed));
     try std.testing.expectEqual(Result{}, d.handle(scrollEv(100, 0, .changed, .none, 17_000), closed));
     try std.testing.expectEqual(Result{}, d.handle(scrollEv(0, 0, .ended, .none, 25_000), closed));
@@ -554,9 +575,9 @@ test "zero-delta began, stationary pause, cancelled gesture, and resetGesture pr
 
     // Zero-delta began followed by stationary pause still completes the swipe.
     try std.testing.expectEqual(Result{}, d.handle(scrollEv(0, 0, .began, .none, 1_000_000), closed));
-    try std.testing.expectEqual(Result{}, d.handle(scrollEv(30, 0, .changed, .none, 1_008_000), closed));
-    try std.testing.expectEqual(Result{}, d.handle(scrollEv(0, 0, .stationary, .none, 1_016_000), closed));
-    const open_res = d.handle(scrollEv(40, 0, .changed, .none, 1_024_000), closed);
+    try std.testing.expectEqual(Result{ .consume = true }, d.handle(scrollEv(20, 0, .changed, .none, 1_008_000), closed));
+    try std.testing.expectEqual(Result{ .consume = true }, d.handle(scrollEv(0, 0, .stationary, .none, 1_016_000), closed));
+    const open_res = d.handle(scrollEv(20, 0, .changed, .none, 1_024_000), closed);
     try std.testing.expectEqual(Action.open_sidebar, open_res.action);
     try std.testing.expect(open_res.consume);
 
