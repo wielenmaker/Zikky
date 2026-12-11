@@ -18,6 +18,8 @@ pub const Mode = enum { normal, insert, visual, visual_line };
 /// Snapshot of the live Vim status for the footer bar.
 pub const Status = struct {
     mode: Mode = .normal,
+    op: ?u8 = null,
+    pending_key: ?u8 = null,
     pending_buf: [24]u8 = undefined,
     pending_len: usize = 0,
 
@@ -160,6 +162,8 @@ const Vim = struct {
     pub fn status(self: *const Vim) Status {
         var out = Status{ .mode = self.mode };
         if (self.mode != .insert) {
+            out.op = self.op;
+            out.pending_key = self.pending;
             const p = formatPending(&out.pending_buf, self.op_count, self.op, self.count, self.pending);
             out.pending_len = p.len;
         }
@@ -527,9 +531,16 @@ test "vim status formatting" {
     const st_norm = v_norm.status();
     try std.testing.expectEqualStrings("NORMAL", st_norm.label());
     try std.testing.expectEqualStrings("2d", st_norm.pending());
+    try std.testing.expectEqual(@as(?u8, 'd'), st_norm.op);
 
-    const v_ins = Vim{ .mode = .insert, .count = 5 };
+    const v_rep = Vim{ .mode = .normal, .pending = 'r' };
+    const st_rep = v_rep.status();
+    try std.testing.expectEqual(@as(?u8, 'r'), st_rep.pending_key);
+
+    const v_ins = Vim{ .mode = .insert, .count = 5, .op = 'd', .pending = 'r' };
     const st_ins = v_ins.status();
     try std.testing.expectEqualStrings("INSERT", st_ins.label());
     try std.testing.expectEqualStrings("", st_ins.pending());
+    try std.testing.expectEqual(@as(?u8, null), st_ins.op);
+    try std.testing.expectEqual(@as(?u8, null), st_ins.pending_key);
 }

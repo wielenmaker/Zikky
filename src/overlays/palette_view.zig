@@ -9,6 +9,8 @@ const card = @import("../ui/card.zig");
 const field = @import("../ui/field.zig");
 const palette = @import("palette.zig");
 const clickable = @import("../ui/clickable.zig");
+const icons = @import("../ui/icons.zig");
+const IconView = @import("../ui/icon_view.zig").IconView;
 const KeysLabel = @import("../ui/keys_label.zig").KeysLabel;
 const shortcuts = @import("../shortcuts/shortcuts.zig");
 const combo = @import("../shortcuts/combo.zig");
@@ -79,7 +81,7 @@ const Query = struct {
                 .corner_radius = pill_radius,
                 .background = theme.color.settings.search_bg,
             }, .{
-                Svg{ .path = Lucide.search, .size = 15, .no_fill = true, .stroke_color = theme.color.foreground, .stroke_width = 1.8 },
+                IconView{ .icon = icons.search, .size = 15, .color = theme.color.foreground },
                 field.bare(palette.query_id, .{ .bind = &p.query, .placeholder = if (p.sub) |c| c.title else "Search commands" }),
             }),
         }));

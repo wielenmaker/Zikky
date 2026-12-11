@@ -9,6 +9,7 @@ const std = @import("std");
 pub const protocol = @import("protocol.zig");
 
 pub const Capabilities = protocol.Capabilities;
+pub const Diagnostic = protocol.Diagnostic;
 pub const DiagnosticsSummary = protocol.DiagnosticsSummary;
 pub const Severity = protocol.Severity;
 
@@ -92,6 +93,12 @@ const lua_ls_spec = ServerSpec{
     .default_capabilities = .{ .text_document_sync = .incremental, .hover = true, .completion = true, .definition = true, .references = true, .formatting = true, .diagnostics = true },
 };
 
+const jdtls_spec = ServerSpec{
+    .name = "jdtls",
+    .command = &.{"jdtls"},
+    .default_capabilities = .{ .text_document_sync = .incremental, .hover = true, .completion = true, .definition = true, .references = true, .formatting = true, .diagnostics = true, .rename = true, .code_action = true },
+};
+
 pub const plain_text = Language{
     .id = "plaintext",
     .display = "Plain Text",
@@ -111,6 +118,7 @@ pub const languages = [_]Language{
     .{ .id = "c", .display = "C", .server = clangd_spec, .exts = &.{ "c", "h" } },
     .{ .id = "cpp", .display = "C++", .server = clangd_spec, .exts = &.{ "cc", "cpp", "cxx", "hh", "hpp", "hxx" } },
     .{ .id = "swift", .display = "Swift", .server = sourcekit_spec, .exts = &.{"swift"} },
+    .{ .id = "java", .display = "Java", .server = jdtls_spec, .exts = &.{"java"} },
     .{ .id = "lua", .display = "Lua", .server = lua_ls_spec, .exts = &.{"lua"} },
     .{ .id = "json", .display = "JSON", .exts = &.{ "json", "jsonc", "json5" } },
     .{ .id = "yaml", .display = "YAML", .exts = &.{ "yaml", "yml" } },
@@ -171,6 +179,8 @@ const FileEntry = struct {
     key_buf: [std.fs.max_path_bytes]u8 = undefined,
     key_len: usize = 0,
     summary: DiagnosticsSummary = .{},
+    items: [protocol.max_file_diagnostics]Diagnostic = undefined,
+    item_count: usize = 0,
 
     fn key(self: *const FileEntry) []const u8 {
         return self.key_buf[0..self.key_len];
@@ -185,6 +195,8 @@ pub const LspState = struct {
     language_display: []const u8 = "",
     active_name_buf: [256]u8 = undefined,
     active_name_len: usize = 0,
+    raw_active_path_buf: [std.fs.max_path_bytes]u8 = undefined,
+    raw_active_path_len: usize = 0,
     active_path_buf: [std.fs.max_path_bytes]u8 = undefined,
     active_path_len: usize = 0,
     has_file: bool = false,
@@ -203,20 +215,28 @@ pub const LspState = struct {
         return self.active_path_buf[0..self.active_path_len];
     }
 
+    fn rawActivePath(self: *const LspState) []const u8 {
+        return self.raw_active_path_buf[0..self.raw_active_path_len];
+    }
+
     /// Keeps language, matched server descriptor, and active path in sync with the shown tab.
     /// Fast no-op when the active file has not changed; never spawns or blocks.
     pub fn syncActiveFile(self: *LspState, name: ?[]const u8, path: ?[]const u8) void {
         const n = name orelse "";
         const p = path orelse "";
         const has = name != null;
-        if (self.has_file == has and std.mem.eql(u8, self.activeName(), n) and std.mem.eql(u8, self.activePath(), p)) {
+        if (self.has_file == has and std.mem.eql(u8, self.activeName(), n) and std.mem.eql(u8, self.rawActivePath(), p)) {
             return;
         }
         self.has_file = has;
         self.active_name_len = @min(n.len, self.active_name_buf.len);
         @memcpy(self.active_name_buf[0..self.active_name_len], n[0..self.active_name_len]);
-        self.active_path_len = @min(p.len, self.active_path_buf.len);
-        @memcpy(self.active_path_buf[0..self.active_path_len], p[0..self.active_path_len]);
+        self.raw_active_path_len = @min(p.len, self.raw_active_path_buf.len);
+        @memcpy(self.raw_active_path_buf[0..self.raw_active_path_len], p[0..self.raw_active_path_len]);
+        // Canonicalize once on tab change so symlinks (/tmp -> /private/tmp) and relative paths
+        // always match server file:// URIs with zero syscalls during render frames.
+        const canon = normalizePath(&self.active_path_buf, p);
+        self.active_path_len = canon.len;
         if (!has) {
             self.language_id = "";
             self.language_display = "";
@@ -334,10 +354,40 @@ pub const LspState = struct {
         tr.send(tr.ctx, msg) catch |err| self.markError(@errorName(err));
     }
 
+    /// Sends `textDocument/didSave` if the server is ready and a transport is attached.
+    pub fn didSave(self: *LspState, allocator: std.mem.Allocator, path: []const u8, text: ?[]const u8) void {
+        if (self.status != .ready) return;
+        const tr = self.transport orelse return;
+        var uri_buf: [std.fs.max_path_bytes + 16]u8 = undefined;
+        const uri = protocol.fileUri(&uri_buf, path) orelse return;
+        const msg = protocol.encodeDidSave(allocator, uri, text) catch return;
+        defer allocator.free(msg);
+        tr.send(tr.ctx, msg) catch |err| self.markError(@errorName(err));
+    }
+
     /// Handles an incoming LSP JSON-RPC payload (without Content-Length framing).
     pub fn handleMessage(self: *LspState, allocator: std.mem.Allocator, json_payload: []const u8) void {
         if (protocol.parsePublishDiagnostics(allocator, json_payload) catch null) |pub_diag| {
-            self.setDiagnostics(pub_diag.uri(), pub_diag.summary);
+            self.setFileDiagnostics(pub_diag.uri(), pub_diag.summary, pub_diag.diagnostics());
+            return;
+        }
+        if (protocol.parseServerRequest(allocator, json_payload) catch null) |req| {
+            // Reply to server-to-client requests (e.g. `client/registerCapability`,
+            // `window/workDoneProgress/create`, `workspace/configuration`) so servers
+            // like JDTLS never stall waiting on client acknowledgements.
+            if (self.transport) |tr| {
+                const result_json: []const u8 = if (std.mem.eql(u8, req.method(), "workspace/configuration")) "[]" else "null";
+                if (protocol.encodeResponse(allocator, req.rawId(), result_json)) |resp| {
+                    defer allocator.free(resp);
+                    tr.send(tr.ctx, resp) catch {};
+                } else |_| {}
+            }
+            return;
+        }
+        if (protocol.parseLanguageStatus(allocator, json_payload) catch null) |st| {
+            if (std.mem.eql(u8, st.kind(), "Error")) {
+                self.markError("Server error");
+            }
             return;
         }
         if (protocol.parseInitializeCapabilities(allocator, json_payload) catch null) |caps| {
@@ -353,6 +403,11 @@ pub const LspState = struct {
 
     /// Records (or clears, if empty) diagnostics for `path_or_uri`.
     pub fn setDiagnostics(self: *LspState, path_or_uri: []const u8, summary: DiagnosticsSummary) void {
+        self.setFileDiagnostics(path_or_uri, summary, &.{});
+    }
+
+    /// Records diagnostics summary and bounded per-item details for `path_or_uri`.
+    pub fn setFileDiagnostics(self: *LspState, path_or_uri: []const u8, summary: DiagnosticsSummary, items: []const Diagnostic) void {
         var norm_buf: [std.fs.max_path_bytes]u8 = undefined;
         const norm = normalizePath(&norm_buf, path_or_uri);
         if (norm.len == 0) return;
@@ -363,6 +418,8 @@ pub const LspState = struct {
                     self.removeFileAt(i);
                 } else {
                     entry.summary = summary;
+                    entry.item_count = @min(items.len, protocol.max_file_diagnostics);
+                    @memcpy(entry.items[0..entry.item_count], items[0..entry.item_count]);
                 }
                 return;
             }
@@ -372,7 +429,32 @@ pub const LspState = struct {
         entry.key_len = norm.len;
         @memcpy(entry.key_buf[0..norm.len], norm);
         entry.summary = summary;
+        entry.item_count = @min(items.len, protocol.max_file_diagnostics);
+        @memcpy(entry.items[0..entry.item_count], items[0..entry.item_count]);
         self.file_count += 1;
+    }
+
+    pub fn clearAllDiagnostics(self: *LspState) void {
+        self.file_count = 0;
+    }
+
+    /// Returns the most severe diagnostic on `line_0based` for the active file, if any.
+    pub fn activeDiagnosticAtLine(self: *const LspState, line_0based: u32) ?*const Diagnostic {
+        const p = self.activePath();
+        if (p.len == 0) return null;
+        for (self.files[0..self.file_count]) |*entry| {
+            if (std.mem.eql(u8, entry.key(), p)) {
+                var best: ?*const Diagnostic = null;
+                for (entry.items[0..entry.item_count]) |*d| {
+                    if (d.line != line_0based) continue;
+                    if (best == null or @intFromEnum(d.severity) < @intFromEnum(best.?.severity)) {
+                        best = d;
+                    }
+                }
+                return best;
+            }
+        }
+        return null;
     }
 
     pub fn clearDiagnostics(self: *LspState, path_or_uri: []const u8) void {
@@ -390,7 +472,41 @@ pub const LspState = struct {
     }
 
     pub fn activeDiagnostics(self: *const LspState) DiagnosticsSummary {
-        return self.diagnosticsFor(self.activePath());
+        const p = self.activePath();
+        if (p.len == 0) return .{};
+        for (self.files[0..self.file_count]) |*entry| {
+            if (std.mem.eql(u8, entry.key(), p)) return entry.summary;
+        }
+        return .{};
+    }
+
+    /// Returns the stored diagnostic items for the active file (empty if none).
+    pub fn activeDiagnosticsList(self: *const LspState) []const Diagnostic {
+        const p = self.activePath();
+        if (p.len == 0) return &.{};
+        for (self.files[0..self.file_count]) |*entry| {
+            if (std.mem.eql(u8, entry.key(), p)) {
+                return entry.items[0..entry.item_count];
+            }
+        }
+        return &.{};
+    }
+
+    /// Allocates the next JSON-RPC request ID and sends a raw framed request via the attached transport.
+    pub fn nextRequestId(self: *LspState) u64 {
+        const id = self.next_request_id;
+        self.next_request_id += 1;
+        return id;
+    }
+
+    pub fn sendRaw(self: *LspState, framed_message: []const u8) bool {
+        if (self.status != .ready) return false;
+        const tr = self.transport orelse return false;
+        tr.send(tr.ctx, framed_message) catch |err| {
+            self.markError(@errorName(err));
+            return false;
+        };
+        return true;
     }
 
     pub fn workspaceDiagnostics(self: *const LspState) DiagnosticsSummary {
@@ -422,26 +538,41 @@ pub const LspState = struct {
 /// Alias matching Zikky's module naming (`lsp.State` and `lsp.LspState`).
 pub const State = LspState;
 
-/// Strips `file://` and decodes `%XX` escapes so paths and URIs match consistently.
-fn normalizePath(buf: []u8, path_or_uri: []const u8) []const u8 {
-    if (path_or_uri.len == 0) return "";
+extern "c" fn realpath(path: [*:0]const u8, resolved_path: [*]u8) ?[*:0]u8;
+
+/// Strips `file://`, decodes `%XX` escapes, and canonicalizes existing symlinks/relative
+/// paths (e.g. `/tmp/...` -> `/private/tmp/...` on macOS) so editor paths and server URIs
+/// always match identically.
+pub fn normalizePath(buf: []u8, path_or_uri: []const u8) []const u8 {
+    if (path_or_uri.len == 0 or buf.len == 0) return "";
     const raw = if (std.mem.startsWith(u8, path_or_uri, "file://")) path_or_uri["file://".len..] else path_or_uri;
+    var decoded_buf: [std.fs.max_path_bytes + 1]u8 = undefined;
     var out_len: usize = 0;
     var i: usize = 0;
-    while (i < raw.len and out_len < buf.len) {
+    while (i < raw.len and out_len < std.fs.max_path_bytes) {
         if (raw[i] == '%' and i + 2 < raw.len) {
             if (hexByte(raw[i + 1], raw[i + 2])) |decoded| {
-                buf[out_len] = decoded;
+                decoded_buf[out_len] = decoded;
                 out_len += 1;
                 i += 3;
                 continue;
             }
         }
-        buf[out_len] = raw[i];
+        decoded_buf[out_len] = raw[i];
         out_len += 1;
         i += 1;
     }
-    return buf[0..out_len];
+    decoded_buf[out_len] = 0;
+    var resolved: [std.fs.max_path_bytes]u8 = undefined;
+    if (realpath(@ptrCast(&decoded_buf), &resolved)) |ptr| {
+        const span = std.mem.span(ptr);
+        const n = @min(span.len, buf.len);
+        @memcpy(buf[0..n], span[0..n]);
+        return buf[0..n];
+    }
+    const n = @min(out_len, buf.len);
+    @memcpy(buf[0..n], decoded_buf[0..n]);
+    return buf[0..n];
 }
 
 fn hexByte(hi: u8, lo: u8) ?u8 {
@@ -478,6 +609,11 @@ test "language and server registry lookup" {
 
     const go_lang = languageForFile("main.go");
     try std.testing.expectEqualStrings("gopls", go_lang.server.?.name);
+
+    const java_lang = languageForFile("Main.java");
+    try std.testing.expectEqualStrings("java", java_lang.id);
+    try std.testing.expectEqualStrings("Java", java_lang.display);
+    try std.testing.expectEqualStrings("jdtls", java_lang.server.?.name);
 
     const md_lang = languageForFile("README.md");
     try std.testing.expectEqualStrings("Markdown", md_lang.display);
@@ -590,4 +726,21 @@ test "transport lifecycle: start, initialize, diagnostics, error, stop" {
     try std.testing.expectEqual(ServerStatus.off, st.status);
     try std.testing.expectEqualStrings("rust-analyzer", st.server_name);
     try std.testing.expectEqualStrings("", st.last_error);
+
+    // 7. Server-to-client requests (like JDTLS registerCapability) receive JSON-RPC replies.
+    mock.fail_start = false;
+    st.syncActiveFile("Main.java", "/tmp/proj/Main.java");
+    st.startServer(a, "/tmp/proj");
+    const before_reply = mock.sent_count;
+    st.handleMessage(a, "{\"jsonrpc\":\"2.0\",\"id\":\"cap-1\",\"method\":\"client/registerCapability\",\"params\":{}}");
+    try std.testing.expectEqual(before_reply + 1, mock.sent_count);
+    try std.testing.expect(std.mem.indexOf(u8, mock.last_sent[0..mock.last_len], "\"id\":\"cap-1\"") != null);
+    try std.testing.expect(std.mem.indexOf(u8, mock.last_sent[0..mock.last_len], "\"result\":null") != null);
+
+    // 8. Per-line diagnostic lookup returns the highest-severity diagnostic on that line.
+    st.handleMessage(a, "{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/publishDiagnostics\",\"params\":{\"uri\":\"file:///tmp/proj/Main.java\",\"diagnostics\":[{\"range\":{\"start\":{\"line\":3,\"character\":4}},\"severity\":2,\"message\":\"unused variable\"},{\"range\":{\"start\":{\"line\":3,\"character\":10}},\"severity\":1,\"message\":\"cannot find symbol\"}]}}");
+    const line_diag = st.activeDiagnosticAtLine(3).?;
+    try std.testing.expectEqual(Severity.err, line_diag.severity);
+    try std.testing.expectEqualStrings("cannot find symbol", line_diag.message());
+    try std.testing.expectEqual(@as(?*const Diagnostic, null), st.activeDiagnosticAtLine(0));
 }

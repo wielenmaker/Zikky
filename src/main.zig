@@ -21,9 +21,13 @@ const appearance = @import("appearance.zig");
 const find = @import("editor/find.zig");
 const palette = @import("overlays/palette.zig");
 const PaletteView = @import("overlays/palette_view.zig").PaletteView;
+const autocomplete = @import("overlays/autocomplete.zig");
+const AutocompleteView = @import("overlays/autocomplete_view.zig").AutocompleteView;
 const terminal = @import("terminal/terminal.zig");
 const save = @import("editor/save.zig");
 const watch = @import("tree/watch.zig");
+const lsp_client = @import("lsp/client.zig");
+const editor_panel = @import("editor/editor_panel.zig");
 
 const ui = gooey.ui;
 const Cx = gooey.Cx;
@@ -40,6 +44,7 @@ fn onInit(cx: *Cx, s: *AppState) void {
     font_actions.apply(s, cx.window());
     ts.loadExtraFont(gooey.text.TextSystem.font_id_bold, ".AppleSystemUIFontDemi", theme.ui_font_size) catch {};
     terminal.init(cx.window());
+    lsp_client.init(cx.window());
     shortcuts.apply(s, cx.window());
     settings_actions.applyVim(s, cx.window());
     cx.window().platform_window.?.autosaveFrame("Zikky");
@@ -58,14 +63,18 @@ fn onClose(cx: *Cx) bool {
         return false;
     }
     session.save(s, cx.window());
-    s.lsp.stop();
+    lsp_client.stop(s);
     settings_window.hide(s, cx.window());
     return true;
 }
 
 fn render(cx: *Cx) void {
     appearance.sync();
-    watch.sync(cx.state(AppState), cx.window());
+    const s = cx.state(AppState);
+    watch.sync(s, cx.window());
+    editor_panel.syncActiveTab(s);
+    lsp_client.sync(s, cx.window());
+    autocomplete.sync(s, cx.window());
     appearance.background(cx.window(), theme.color.sidebar_bg);
     const size = cx.windowSize();
     const sidebar_width: f32 = if (cx.state(AppState).sidebar_open) theme.sidebar_width else 0;
@@ -93,6 +102,7 @@ fn render(cx: *Cx) void {
         ui.onActionHandler(terminal.Toggle, cx.command(terminal.toggle)),
         ui.when(sidebar_width > 0, .{sidebar.Sidebar{}}),
         EditorPanel{ .width = size.width - sidebar_width, .height = size.height },
+        ui.when(cx.state(AppState).autocomplete.open, .{AutocompleteView{ .window_width = size.width, .window_height = size.height }}),
         ui.when(cx.state(AppState).picker.open, .{PickerView{ .width = size.width, .height = size.height }}),
         ui.when(cx.state(AppState).palette.open, .{PaletteView{ .window_width = size.width, .window_height = size.height }}),
     }));
@@ -120,7 +130,10 @@ test {
     _ = @import("vim/vim.zig");
     _ = @import("vim/vim_motion.zig");
     _ = @import("lsp/protocol.zig");
+    _ = @import("lsp/features.zig");
     _ = @import("lsp/lsp.zig");
+    _ = @import("lsp/stdio_transport.zig");
+    _ = @import("lsp/client.zig");
     _ = @import("editor/footer.zig");
     _ = @import("editor/editor_panel.zig");
     _ = @import("settings/settings.zig");
@@ -131,6 +144,8 @@ test {
     _ = @import("editor/save.zig");
     _ = @import("editor/tabs.zig");
     _ = @import("overlays/palette.zig");
+    _ = @import("overlays/autocomplete.zig");
+    _ = @import("overlays/autocomplete_view.zig");
     _ = @import("shortcuts/combo.zig");
     _ = @import("shortcuts/shortcuts.zig");
     _ = @import("terminal/term_wheel.zig");

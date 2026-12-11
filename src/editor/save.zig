@@ -10,6 +10,7 @@ const session = @import("../session.zig");
 const AppState = @import("../state.zig").AppState;
 const workspace = @import("../tree/workspace.zig");
 const tab_actions = @import("tab_actions.zig");
+const lsp_client = @import("../lsp/client.zig");
 
 
 const CreateMode = enum { interactive, closing };
@@ -108,6 +109,7 @@ fn saveTab(s: *AppState, g: *gooey.Window, t: *tabs.Tab, mode: CreateMode) bool 
     } else {
         if (t.pending != null or t.placeholder.len > 0) return false;
         std.Io.Dir.writeFile(.cwd(), g.io, .{ .sub_path = s.paths[t.node], .data = text }) catch return false;
+        lsp_client.didSave(s, s.paths[t.node], text);
     }
     return markClean(t, text);
 }

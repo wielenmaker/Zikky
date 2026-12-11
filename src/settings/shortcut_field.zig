@@ -10,6 +10,7 @@ const recorder = @import("../shortcuts/recorder.zig");
 const combo = @import("../shortcuts/combo.zig");
 const clickable = @import("../ui/clickable.zig");
 const IconButton = @import("../ui/icon_button.zig").IconButton;
+const icons = @import("../ui/icons.zig");
 const KeysLabel = @import("../ui/keys_label.zig").KeysLabel;
 
 const ui = gooey.ui;
@@ -26,7 +27,7 @@ pub const ShortcutField = struct {
         const keys = combo.first(shortcuts.keys(&s.settings, self.id));
         cx.render(ui.box(.{ .direction = .row, .alignment = .{ .cross = .center }, .gap = 6 }, .{
             ui.when(!shortcuts.isDefault(&s.settings, self.id), .{
-                IconButton{ .icon = Lucide.rotate_ccw, .icon_size = 13, .on_click = cx.commandWith(self.id, shortcuts.reset) },
+                IconButton{ .icon = icons.Icon.simple(Lucide.rotate_ccw), .icon_size = 13, .on_click = cx.commandWith(self.id, shortcuts.reset) },
             }),
             clickable.box(.{ .fill = c.input_bg, .on_click = cx.commandWith(self.id, recorder.start) }, .{
                 .min_width = 64,

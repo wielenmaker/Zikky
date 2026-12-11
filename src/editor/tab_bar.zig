@@ -9,6 +9,7 @@ const titlebar = @import("../titlebar.zig");
 const AppState = @import("../state.zig").AppState;
 const tab_actions = @import("tab_actions.zig");
 const file_kind = @import("../ui/file_kind.zig");
+const icons = @import("../ui/icons.zig");
 const IconButton = @import("../ui/icon_button.zig").IconButton;
 const FileIcon = @import("../ui/file_icon.zig").FileIcon;
 const fade_label = @import("../ui/fade_label.zig");
@@ -25,8 +26,8 @@ const height: f32 = 30;
 /// the shown one leaves, and below `min_label` show only their logo.
 const max_label: f32 = 152;
 const min_label: f32 = 48;
-/// A tab's width besides its label: padding, logo, gaps and ×.
-const chrome: f32 = 81;
+/// A tab's width besides its label: padding, icon, gaps and ×.
+const chrome: f32 = 68;
 const gap: f32 = 4;
 
 pub const TabBar = struct {
@@ -44,7 +45,7 @@ pub const TabBar = struct {
             .alignment = .{ .cross = .center },
             .padding = .{ .each = .{ .top = 0, .right = 0, .bottom = 0, .left = if (s.sidebar_open) 0 else left } },
         }, .{
-            ui.when(!s.sidebar_open, .{IconButton{ .icon = Lucide.panel_left_open, .on_click = cx.command(AppState.toggleSidebar) }}),
+            ui.when(!s.sidebar_open, .{IconButton{ .icon = icons.sidebar_left, .on_click = cx.command(AppState.toggleSidebar) }}),
             Tabs{ .width = self.width - if (s.sidebar_open) 0 else left + 24 + gap },
         }));
     }
@@ -79,28 +80,13 @@ const Tab = struct {
         const pill_props = ui.Box{
             .height = height,
             .direction = .row,
-            .gap = 9,
+            .gap = 7,
             .alignment = .{ .cross = .center },
-            .padding = .{ .each = .{ .top = 0, .right = if (self.max_label == 0) 10 else 4, .bottom = 0, .left = 10 } },
+            .padding = .{ .each = .{ .top = 0, .right = if (self.max_label == 0) 11 else 4, .bottom = 0, .left = 11 } },
             .corner_radius = height / 2,
         };
         const content = .{
-            // The file kind's logo, white on its color, in Rex's white ring.
-            ui.box(.{
-                .padding = .{ .all = 2 },
-                .corner_radius = 6,
-                .background = theme.color.background,
-                .border_width = .{ .all = 0.5 },
-                .border_color = theme.color.tab_ring,
-            }, .{ui.box(.{
-                .width = 21,
-                .height = 16,
-                .corner_radius = 4,
-                .background = kind.color,
-                .alignment = .{ .main = .center, .cross = .center },
-            }, .{
-                FileIcon{ .kind = kind, .size = 11, .color = Color.white },
-            })}),
+            FileIcon{ .kind = kind, .size = 15 },
             ui.when(self.max_label > 0, .{
                 fade_label.FadeLabel{
                     .text = self.name,
@@ -108,7 +94,7 @@ const Tab = struct {
                     .color = if (self.shown) theme.color.tab_fg else theme.color.muted,
                     .paint = if (self.shown) fade_label.fadeTo("tab_bg") else fade_label.fadeTo("sidebar_bg"),
                 },
-                IconButton{ .icon = Lucide.x, .icon_size = 14, .on_click = cx.commandWith(self.index, tab_actions.close) },
+                IconButton{ .icon = icons.Icon.simple(Lucide.x), .icon_size = 14, .on_click = cx.commandWith(self.index, tab_actions.close) },
             }),
         };
         if (self.shown) {

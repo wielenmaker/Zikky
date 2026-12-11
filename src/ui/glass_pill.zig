@@ -27,14 +27,14 @@ pub fn Element(comptime Children: type) type {
             const radius = self.props.corner_radius;
 
             const ambient: ui.ShadowConfig = if (dark)
-                .{ .blur_radius = 14, .offset_y = 5, .color = Color.rgba(0, 0, 0, 0.52) }
+                .{ .blur_radius = 12, .offset_y = 3.5, .color = Color.rgba(0, 0, 0, 0.42) }
             else
-                .{ .blur_radius = 12, .offset_y = 5, .color = Color.rgba(0, 0, 0, 0.11) };
+                .{ .blur_radius = 10, .offset_y = 3.0, .color = Color.rgba(0, 0, 0, 0.06) };
 
             const contact: ui.ShadowConfig = if (dark)
-                .{ .blur_radius = 3.5, .offset_y = 1.5, .color = Color.rgba(0, 0, 0, 0.34) }
+                .{ .blur_radius = 2.5, .offset_y = 1.0, .color = Color.rgba(0, 0, 0, 0.24) }
             else
-                .{ .blur_radius = 3.0, .offset_y = 1.5, .color = Color.rgba(0, 0, 0, 0.07) };
+                .{ .blur_radius = 2.0, .offset_y = 1.0, .color = Color.rgba(0, 0, 0, 0.035) };
 
             var pill_props = self.props;
             pill_props.background = Color.transparent;
@@ -95,86 +95,87 @@ noinline fn paint(ctx: *ui.DrawContext, comptime hovered: bool) void {
     if (w < 4 or h < 4) return;
 
     const dark = theme.color.dark;
-    const boost: f32 = if (hovered) 0.05 else 0.0;
+    const boost: f32 = if (hovered) 0.03 else 0.0;
 
-    // 1. Translucent optical glass volume with subtle bottom caustic bounce.
+    // 1. Calm, airy frosted glass body (subtle Apple Liquid Glass uniformity).
     var body = ui.LinearGradient.init(0, 0, 0, h);
     if (dark) {
         _ = body
-            .addStopColor(0.00, Color.rgba(0.46, 0.46, 0.46, 0.34 + boost))
-            .addStopColor(0.38, Color.rgba(0.24, 0.24, 0.24, 0.56 + boost))
-            .addStopColor(0.76, Color.rgba(0.17, 0.17, 0.17, 0.64 + boost))
-            .addStopColor(1.00, Color.rgba(0.38, 0.38, 0.38, 0.40 + boost));
+            .addStopColor(0.00, Color.rgba(0.28, 0.28, 0.28, 0.58 + boost))
+            .addStopColor(0.45, Color.rgba(0.21, 0.21, 0.21, 0.68 + boost))
+            .addStopColor(0.85, Color.rgba(0.19, 0.19, 0.19, 0.70 + boost))
+            .addStopColor(1.00, Color.rgba(0.25, 0.25, 0.25, 0.62 + boost));
     } else {
         _ = body
-            .addStopColor(0.00, Color.rgba(1.0, 1.0, 1.0, 0.92 + boost))
-            .addStopColor(0.40, Color.rgba(0.985, 0.985, 0.985, 0.80 + boost))
-            .addStopColor(0.76, Color.rgba(0.96, 0.96, 0.96, 0.75 + boost))
-            .addStopColor(1.00, Color.rgba(1.0, 1.0, 1.0, 0.90 + boost));
+            .addStopColor(0.00, Color.rgba(1.0, 1.0, 1.0, 0.96 + boost))
+            .addStopColor(0.45, Color.rgba(0.992, 0.992, 0.992, 0.91 + boost))
+            .addStopColor(0.85, Color.rgba(0.985, 0.985, 0.985, 0.90 + boost))
+            .addStopColor(1.00, Color.rgba(1.0, 1.0, 1.0, 0.95 + boost));
     }
     fillPillGradient(ctx, 0, 0, w, h, &body);
 
-    // 2. Curved upper-dome gloss & lower caustic bounce on the exact concentric
-    // inner pill (same semicircle centers, r - 1) so nothing can ever poke out
-    // past the pill's rounded shoulders.
+    // 2. Whisper-subtle optical light falloff inside the concentric capsule.
     if (w > 4 and h > 4) {
         var optics = ui.LinearGradient.init(0, 1.0, 0, h - 1.0);
         if (dark) {
             _ = optics
-                .addStopColor(0.00, Color.rgba(1.0, 1.0, 1.0, 0.18))
-                .addStopColor(0.24, Color.rgba(1.0, 1.0, 1.0, 0.04))
-                .addStopColor(0.46, Color.rgba(1.0, 1.0, 1.0, 0.0))
-                .addStopColor(0.72, Color.rgba(1.0, 1.0, 1.0, 0.0))
-                .addStopColor(0.88, Color.rgba(1.0, 1.0, 1.0, 0.04))
-                .addStopColor(1.00, Color.rgba(1.0, 1.0, 1.0, 0.14));
+                .addStopColor(0.00, Color.rgba(1.0, 1.0, 1.0, 0.07))
+                .addStopColor(0.30, Color.rgba(1.0, 1.0, 1.0, 0.015))
+                .addStopColor(0.55, Color.rgba(1.0, 1.0, 1.0, 0.0))
+                .addStopColor(0.80, Color.rgba(1.0, 1.0, 1.0, 0.0))
+                .addStopColor(1.00, Color.rgba(1.0, 1.0, 1.0, 0.04));
         } else {
             _ = optics
-                .addStopColor(0.00, Color.rgba(1.0, 1.0, 1.0, 0.62))
-                .addStopColor(0.24, Color.rgba(1.0, 1.0, 1.0, 0.14))
-                .addStopColor(0.46, Color.rgba(1.0, 1.0, 1.0, 0.0))
-                .addStopColor(0.72, Color.rgba(1.0, 1.0, 1.0, 0.0))
-                .addStopColor(0.88, Color.rgba(1.0, 1.0, 1.0, 0.14))
-                .addStopColor(1.00, Color.rgba(1.0, 1.0, 1.0, 0.40));
+                .addStopColor(0.00, Color.rgba(1.0, 1.0, 1.0, 0.22))
+                .addStopColor(0.30, Color.rgba(1.0, 1.0, 1.0, 0.04))
+                .addStopColor(0.55, Color.rgba(1.0, 1.0, 1.0, 0.0))
+                .addStopColor(0.80, Color.rgba(1.0, 1.0, 1.0, 0.0))
+                .addStopColor(1.00, Color.rgba(1.0, 1.0, 1.0, 0.14));
         }
         fillPillGradient(ctx, 1.0, 1.0, w - 2.0, h - 2.0, &optics);
     }
 
-    // 4 & 5. Fresnel specular bevel rim + outer glass definition hairline.
+    // 3. Delicate inner optical bevel + fine Fresnel hairline.
     if (dark) {
-        // Soft inner refraction glow under the glass lip.
         var glow = ui.LinearGradient.init(w * 0.15, 0, w * 0.85, h);
         _ = glow
-            .addStopColor(0.00, Color.rgba(1.0, 1.0, 1.0, 0.10))
-            .addStopColor(0.38, Color.rgba(1.0, 1.0, 1.0, 0.01))
-            .addStopColor(0.68, Color.rgba(1.0, 1.0, 1.0, 0.01))
-            .addStopColor(1.00, Color.rgba(1.0, 1.0, 1.0, 0.07));
-        strokePillGradient(ctx, 0.5, 0.5, w - 1.0, h - 1.0, 2.5, &glow);
+            .addStopColor(0.00, Color.rgba(1.0, 1.0, 1.0, 0.05))
+            .addStopColor(0.45, Color.rgba(1.0, 1.0, 1.0, 0.008))
+            .addStopColor(1.00, Color.rgba(1.0, 1.0, 1.0, 0.035));
+        strokePillGradient(ctx, 0.5, 0.5, w - 1.0, h - 1.0, 2.2, &glow);
 
-        // Single crisp directional Fresnel specular rim (no double-ring).
         var fresnel = ui.LinearGradient.init(w * 0.15, 0, w * 0.85, h);
         _ = fresnel
-            .addStopColor(0.00, Color.rgba(1.0, 1.0, 1.0, 0.48))
-            .addStopColor(0.35, Color.rgba(1.0, 1.0, 1.0, 0.11))
-            .addStopColor(0.68, Color.rgba(1.0, 1.0, 1.0, 0.10))
-            .addStopColor(1.00, Color.rgba(1.0, 1.0, 1.0, 0.32));
-        strokePillGradient(ctx, 0, 0, w, h, 1.0, &fresnel);
+            .addStopColor(0.00, Color.rgba(1.0, 1.0, 1.0, 0.26))
+            .addStopColor(0.38, Color.rgba(1.0, 1.0, 1.0, 0.08))
+            .addStopColor(0.70, Color.rgba(1.0, 1.0, 1.0, 0.07))
+            .addStopColor(1.00, Color.rgba(1.0, 1.0, 1.0, 0.18));
+        strokePillGradient(ctx, 0, 0, w, h, 0.85, &fresnel);
     } else {
-        // Gleaming inner Fresnel specular bevel catchlight.
+        // Barely-there inner edge softness (matches Apple's subtle liquid-glass lip).
+        var depth = ui.LinearGradient.init(0, 0, 0, h);
+        _ = depth
+            .addStopColor(0.00, Color.rgba(0.0, 0.0, 0.0, 0.012))
+            .addStopColor(0.50, Color.rgba(0.0, 0.0, 0.0, 0.022))
+            .addStopColor(1.00, Color.rgba(0.0, 0.0, 0.0, 0.026));
+        strokePillGradient(ctx, 0.8, 0.8, w - 1.6, h - 1.6, 2.2, &depth);
+
+        // Crisp subtle white inner catchlight.
         var fresnel = ui.LinearGradient.init(w * 0.15, 0, w * 0.85, h);
         _ = fresnel
-            .addStopColor(0.00, Color.rgba(1.0, 1.0, 1.0, 0.98))
-            .addStopColor(0.35, Color.rgba(1.0, 1.0, 1.0, 0.24))
-            .addStopColor(0.68, Color.rgba(1.0, 1.0, 1.0, 0.20))
-            .addStopColor(1.00, Color.rgba(1.0, 1.0, 1.0, 0.85));
-        strokePillGradient(ctx, 0.5, 0.5, w - 1.0, h - 1.0, 1.35, &fresnel);
+            .addStopColor(0.00, Color.rgba(1.0, 1.0, 1.0, 0.88))
+            .addStopColor(0.40, Color.rgba(1.0, 1.0, 1.0, 0.25))
+            .addStopColor(0.70, Color.rgba(1.0, 1.0, 1.0, 0.20))
+            .addStopColor(1.00, Color.rgba(1.0, 1.0, 1.0, 0.62));
+        strokePillGradient(ctx, 0.5, 0.5, w - 1.0, h - 1.0, 1.0, &fresnel);
 
-        // Whisper-fine outer glass silhouette hairline.
+        // Ultra-fine delicate outer glass rim (light top, soft silver sides/bottom).
         var rim = ui.LinearGradient.init(0, 0, 0, h);
         _ = rim
-            .addStopColor(0.00, Color.rgba(0.0, 0.0, 0.0, 0.04))
-            .addStopColor(0.50, Color.rgba(0.0, 0.0, 0.0, 0.07))
-            .addStopColor(1.00, Color.rgba(0.0, 0.0, 0.0, 0.11));
-        strokePillGradient(ctx, 0, 0, w, h, 0.85, &rim);
+            .addStopColor(0.00, Color.rgba(0.0, 0.0, 0.0, 0.035))
+            .addStopColor(0.50, Color.rgba(0.0, 0.0, 0.0, 0.075))
+            .addStopColor(1.00, Color.rgba(0.0, 0.0, 0.0, 0.085));
+        strokePillGradient(ctx, 0, 0, w, h, 0.75, &rim);
     }
 }
 
