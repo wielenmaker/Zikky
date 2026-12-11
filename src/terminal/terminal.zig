@@ -161,7 +161,7 @@ pub fn capture(s: *AppState, g: *gooey.Window, event: gooey.input.InputEvent) bo
                 // The header's × takes its own click.
                 if (m.position.y < r.y + view.grid_y) return false;
                 const t = shown(s).?;
-                if (m.button == .left and term_select.selects(t, m.modifiers.shift)) {
+                if (m.button == .left) {
                     term_select.press(t, at(s, m.position));
                     s.term.selecting = true;
                 }

@@ -7,6 +7,7 @@ const fs_tree = @import("fs_tree.zig");
 const tabs = @import("../editor/tabs.zig");
 const tab_actions = @import("../editor/tab_actions.zig");
 const terminal = @import("../terminal/terminal.zig");
+const lsp_client = @import("../lsp/client.zig");
 const session = @import("../session.zig");
 const state = @import("../state.zig");
 
@@ -73,6 +74,7 @@ pub fn askFolder(s: *AppState, g: *gooey.Window) void {
 /// folder, the Untitled tabs stay.
 pub fn openRoot(s: *AppState, g: *gooey.Window, path: []const u8) void {
     if (!s.noFolder()) closeAll(s, g);
+    lsp_client.onWorkspaceChanged(s);
     s.root = path;
     s.sidebar_open = true;
     s.tree.clear();

@@ -1,17 +1,17 @@
 //! A small ghost icon button, like gpui-kit's `Button::ghost().small().icon(…)`.
 
 const gooey = @import("gooey");
-const components = @import("gooey-components");
 const theme = @import("../theme.zig");
 const clickable = @import("clickable.zig");
+const icons = @import("icons.zig");
+const IconView = @import("icon_view.zig").IconView;
 
 const ui = gooey.ui;
 const Cx = gooey.Cx;
-const Svg = components.Svg;
 
 const size: f32 = 24;
 pub const IconButton = struct {
-    icon: []const u8,
+    icon: icons.Icon,
     on_click: ui.HandlerRef,
     icon_size: f32 = 16,
 
@@ -22,7 +22,7 @@ pub const IconButton = struct {
             .corner_radius = 6,
             .alignment = .{ .main = .center, .cross = .center },
         }, .{
-            Svg{ .path = self.icon, .size = self.icon_size, .no_fill = true, .stroke_color = theme.color.muted, .stroke_width = self.icon_size / 12 },
+            IconView{ .icon = self.icon, .size = self.icon_size, .color = theme.color.muted },
         }));
     }
 };

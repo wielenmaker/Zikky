@@ -9,6 +9,7 @@ const AppState = @import("../state.zig").AppState;
 const workspace = @import("workspace.zig");
 const fs_tree = @import("fs_tree.zig");
 const file_kind = @import("../ui/file_kind.zig");
+const icons = @import("../ui/icons.zig");
 const IconButton = @import("../ui/icon_button.zig").IconButton;
 const FileIcon = @import("../ui/file_icon.zig").FileIcon;
 const fade_label = @import("../ui/fade_label.zig");
@@ -48,9 +49,9 @@ const Header = struct {
             .alignment = .{ .cross = .center },
             .padding = .{ .each = .{ .top = 0, .right = 10, .bottom = 0, .left = titlebar.left(cx.window()) } },
         }, .{
-            IconButton{ .icon = Lucide.panel_left_close, .on_click = cx.command(AppState.toggleSidebar) },
+            IconButton{ .icon = icons.sidebar_left, .on_click = cx.command(AppState.toggleSidebar) },
             ui.box(.{ .grow_width = true }, .{}),
-            IconButton{ .icon = Lucide.plus, .on_click = cx.command(workspace.openFolder) },
+            IconButton{ .icon = icons.folder_plus, .on_click = cx.command(workspace.openFolder) },
         }));
     }
 };
@@ -117,7 +118,7 @@ const Row = struct {
                 .shadow = if (active) theme.shadow_xs else null,
             }, .{
                 Icon{ .kind = .{ .icon = chevron(entry), .color = theme.color.muted }, .size = 12, .slot = 16, .center = true },
-                Icon{ .kind = look.kind, .size = 14, .slot = 20, .center = false },
+                Icon{ .kind = look.kind, .size = 15, .slot = 20, .center = false },
                 ui.when(renaming, .{ui.input(rename.input_id, .{
                     .bind = &rename.text,
                     .width = width,
@@ -146,9 +147,9 @@ const Row = struct {
         return @intCast((@intFromPtr(entry) - @intFromPtr(&s.tree.entries[0])) / @sizeOf(TreeEntry));
     }
 
-    fn chevron(e: *const TreeEntry) []const u8 {
-        if (!e.is_folder) return "";
-        return if (e.is_expanded) Lucide.chevron_down else Lucide.chevron_right;
+    fn chevron(e: *const TreeEntry) icons.Icon {
+        if (!e.is_folder) return icons.empty;
+        return if (e.is_expanded) icons.Icon.simple(Lucide.chevron_down) else icons.Icon.simple(Lucide.chevron_right);
     }
 
 };
@@ -161,7 +162,7 @@ const Look = struct {
 
     fn of(s: *const AppState, e: *const TreeEntry, active: bool) Look {
         if (e.is_folder) return .{
-            .kind = .{ .icon = if (e.is_expanded) Lucide.folder_open else Lucide.folder, .color = theme.color.muted },
+            .kind = .{ .icon = if (e.is_expanded) icons.folder_open else icons.folder_closed, .color = theme.color.muted },
             .label_color = theme.color.sidebar_fg,
         };
         const kind = file_kind.of(s.names[e.node_index]);
@@ -203,7 +204,7 @@ const Icon = struct {
             .height = theme.row_height - 2,
             .alignment = .{ .main = .center, .cross = if (self.center) .center else .start },
         }, .{
-            ui.when(self.kind.icon.len > 0, .{FileIcon{ .kind = self.kind, .size = self.size }}),
+            ui.when(!self.kind.icon.isEmpty(), .{FileIcon{ .kind = self.kind, .size = self.size }}),
         }));
     }
 };

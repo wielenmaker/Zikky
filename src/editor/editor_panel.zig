@@ -180,7 +180,7 @@ const Container = struct {
                 .language_mode = if (s.lsp.language_display.len > 0) s.lsp.language_display else "Plain Text",
                 .current_line_background = theme.color.current_line,
                 .current_line_number_color = theme.color.foreground,
-                .cursor_color = theme.color.primary,
+                .cursor_color = if (theme.color.dark) gooey.Color.hex(0xffffff) else gooey.Color.hex(0x4b4a52),
             }),
             ui.when(s.find.open, .{FindBar{}}),
         })}));

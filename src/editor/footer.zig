@@ -12,6 +12,8 @@ const AppState = @import("../state.zig").AppState;
 const tabs = @import("tabs.zig");
 const vim = @import("../vim/vim.zig");
 const lsp = @import("../lsp/lsp.zig");
+const icons = @import("../ui/icons.zig");
+const IconView = @import("../ui/icon_view.zig").IconView;
 
 const ui = gooey.ui;
 const Cx = gooey.Cx;
@@ -49,13 +51,10 @@ fn utf8Count(bytes: []const u8) usize {
     return n;
 }
 
-/// Formats the LSP status label for the right side of the footer.
+/// Formats the LSP label for the right side of the footer (status is shown by beacon color).
 pub fn formatLspLabel(buf: []u8, view: lsp.StatusView) []const u8 {
-    const state = view.status.label();
-    if (view.server_name.len > 0) {
-        return std.fmt.bufPrint(buf, "{s} · {s}", .{ view.server_name, state }) catch view.server_name;
-    }
-    return std.fmt.bufPrint(buf, "LSP · {s}", .{state}) catch "LSP";
+    _ = buf;
+    return if (view.server_name.len > 0) view.server_name else "LSP";
 }
 
 /// Formats an active Vim `/` or `?` search snippet, truncated to fit cleanly.
@@ -84,9 +83,9 @@ pub const Footer = struct {
             .alignment = .{ .main = .space_between, .cross = .center },
             .padding = .{ .each = .{
                 .top = 0,
-                .right = theme.inset + 6,
+                .right = theme.inset,
                 .bottom = 0,
-                .left = self.left + 6,
+                .left = self.left,
             } },
         }, .{
             Left{ .vim_enabled = s.settings.vim_mode, .vim_st = vim_st, .vim_search_open = s.find.open and s.find.vim, .vim_search_back = s.find.backward, .vim_search_query = s.find.query, .pos = pos },
@@ -120,15 +119,27 @@ const Left = struct {
         var search_buf: [32]u8 = undefined;
         const search = if (self.vim_search_open) formatVimSearch(&search_buf, self.vim_search_back, self.vim_search_query) else "";
 
+        const display = resolveVimDisplay(self.vim_st, self.vim_search_open);
+
         cx.render(ui.box(.{
             .direction = .row,
             .alignment = .{ .cross = .center },
             .gap = 8,
         }, .{
             ui.when(self.vim_enabled, .{
-                VimBadge{ .mode = self.vim_st.mode },
+                VimBadge{ .display = display },
                 ui.when(pending.len > 0, .{
-                    ui.textFmt("{s}", .{pending}, .{ .size = 11, .color = c.foreground, .weight = .medium, .mono = true }),
+                    ui.box(.{
+                        .height = 18,
+                        .corner_radius = 5,
+                        .background = if (c.dark) Color.hex(0x1c1c1f) else Color.hex(0xffffff),
+                        .border_width = .{ .all = 1 },
+                        .border_color = if (c.dark) Color.rgba(1, 1, 1, 0.10) else Color.rgba(0, 0, 0, 0.09),
+                        .padding = .{ .symmetric = .{ .x = 5, .y = 0 } },
+                        .alignment = .{ .main = .center, .cross = .center },
+                    }, .{
+                        ui.textFmt("{s}", .{pending}, .{ .size = 10, .color = c.foreground, .weight = .medium, .mono = true }),
+                    }),
                 }),
                 ui.when(search.len > 0, .{
                     ui.textFmt("{s}", .{search}, .{ .size = 11, .color = c.muted, .mono = true }),
@@ -143,27 +154,84 @@ const Left = struct {
     }
 };
 
+pub const VimDisplayMode = enum {
+    normal,
+    insert,
+    visual,
+    visual_line,
+    operator,
+    replace,
+    command,
+
+    pub fn icon(self: VimDisplayMode) icons.Icon {
+        return switch (self) {
+            .normal => icons.vim.normal,
+            .insert => icons.vim.insert,
+            .visual => icons.vim.visual,
+            .visual_line => icons.vim.visual_line,
+            .operator => icons.vim.operator,
+            .replace => icons.vim.replace,
+            .command => icons.vim.command,
+        };
+    }
+
+    pub fn label(self: VimDisplayMode) []const u8 {
+        return switch (self) {
+            .normal => "NORMAL",
+            .insert => "INSERT",
+            .visual => "VISUAL",
+            .visual_line => "V-LINE",
+            .operator => "OPERATOR",
+            .replace => "REPLACE",
+            .command => "COMMAND",
+        };
+    }
+};
+
+pub fn resolveVimDisplay(st: vim.Status, search_open: bool) VimDisplayMode {
+    if (search_open) return .command;
+    return switch (st.mode) {
+        .insert => .insert,
+        .visual => .visual,
+        .visual_line => .visual_line,
+        .normal => if (st.op != null)
+            .operator
+        else if (st.pending_key == 'r')
+            .replace
+        else
+            .normal,
+    };
+}
+
 const VimBadge = struct {
-    mode: vim.Mode,
+    display: VimDisplayMode,
 
     pub fn render(self: @This(), cx: *Cx) void {
         const c = theme.color;
-        const accent: Color = switch (self.mode) {
+        const accent: Color = switch (self.display) {
             .normal => c.primary,
             .insert => c.syntax.added,
             .visual, .visual_line => c.syntax.number,
+            .operator => c.syntax.call,
+            .replace => c.syntax.removed,
+            .command => c.syntax.keyword,
         };
-        const bg_alpha: f32 = if (c.dark) 0.18 else 0.12;
+        const bg: Color = if (c.dark) Color.hex(0x1c1c1f) else Color.hex(0xffffff);
+        const border: Color = if (c.dark) Color.rgba(1, 1, 1, 0.10) else Color.rgba(0, 0, 0, 0.09);
+        const label_color: Color = if (c.dark) Color.hex(0xf4f4f6) else Color.hex(0x4b4a52);
         cx.render(ui.box(.{
-            .height = 18,
-            .corner_radius = 5,
-            .background = accent.withAlpha(bg_alpha),
+            .height = 20,
+            .corner_radius = 6,
+            .direction = .row,
+            .gap = 5,
+            .background = bg,
             .border_width = .{ .all = 1 },
-            .border_color = accent.withAlpha(0.24),
-            .padding = .{ .symmetric = .{ .x = 6, .y = 0 } },
+            .border_color = border,
+            .padding = .{ .each = .{ .top = 0, .right = 7, .bottom = 0, .left = 6 } },
             .alignment = .{ .main = .center, .cross = .center },
         }, .{
-            ui.text(vim.modeLabel(self.mode), .{ .size = 10, .color = accent, .weight = .semibold, .mono = true }),
+            IconView{ .icon = self.display.icon(), .size = 13, .color = accent },
+            ui.text(self.display.label(), .{ .size = 10, .color = label_color, .weight = .semibold, .mono = true }),
         }));
     }
 };
@@ -176,17 +244,19 @@ const Right = struct {
         const diag = self.view.diagnostics;
         var lsp_buf: [64]u8 = undefined;
         const lsp_label = formatLspLabel(&lsp_buf, self.view);
-        const dot_color: Color = switch (self.view.status) {
+        const beacon_color: Color = switch (self.view.status) {
             .ready => c.syntax.added,
             .starting => c.syntax.number,
             .err => c.syntax.removed,
-            .off => c.muted.withAlpha(0.45),
+            .off => c.muted.withAlpha(0.65),
         };
         const label_color: Color = switch (self.view.status) {
-            .ready => c.foreground,
+            .ready, .starting => if (c.dark) Color.hex(0xf4f4f6) else Color.hex(0x4b4a52),
             .err => c.syntax.removed,
-            .starting, .off => c.muted,
+            .off => c.muted,
         };
+        const badge_bg: Color = if (c.dark) Color.hex(0x1c1c1f) else Color.hex(0xffffff);
+        const badge_border: Color = if (c.dark) Color.rgba(1, 1, 1, 0.10) else Color.rgba(0, 0, 0, 0.09);
 
         cx.render(ui.box(.{
             .direction = .row,
@@ -197,17 +267,23 @@ const Right = struct {
                 Diagnostics{ .summary = diag },
                 Separator{},
             }),
-            ui.box(.{
-                .direction = .row,
-                .alignment = .{ .cross = .center },
-                .gap = 5,
-            }, .{
-                ui.box(.{ .width = 6, .height = 6, .corner_radius = 3, .background = dot_color }, .{}),
-                ui.textFmt("{s}", .{lsp_label}, .{ .size = 11, .color = label_color, .weight = .medium }),
-            }),
             ui.when(self.view.has_file and self.view.language_display.len > 0, .{
-                Separator{},
                 ui.text(self.view.language_display, .{ .size = 11, .color = c.muted, .weight = .medium }),
+                Separator{},
+            }),
+            ui.box(.{
+                .height = 20,
+                .corner_radius = 6,
+                .direction = .row,
+                .gap = 5,
+                .background = badge_bg,
+                .border_width = .{ .all = 1 },
+                .border_color = badge_border,
+                .padding = .{ .each = .{ .top = 0, .right = 7, .bottom = 0, .left = 6 } },
+                .alignment = .{ .main = .center, .cross = .center },
+            }, .{
+                IconView{ .icon = icons.lsp, .size = 13, .color = beacon_color },
+                ui.textFmt("{s}", .{lsp_label}, .{ .size = 10, .color = label_color, .weight = .semibold, .mono = true }),
             }),
         }));
     }
@@ -231,7 +307,7 @@ const Diagnostics = struct {
             }),
             ui.when(self.summary.warnings > 0, .{
                 ui.box(.{ .direction = .row, .alignment = .{ .cross = .center }, .gap = 3 }, .{
-                    Svg{ .path = Lucide.triangle_alert, .size = 11, .no_fill = true, .stroke_color = c.syntax.number, .stroke_width = 1.8 },
+                    IconView{ .icon = icons.problems, .size = 12, .color = c.syntax.number },
                     ui.textFmt("{d}", .{self.summary.warnings}, .{ .size = 11, .color = c.syntax.number, .weight = .medium, .mono = true }),
                 }),
             }),
@@ -266,7 +342,7 @@ test "cursorPos logical line, UTF-8 column, and selection count" {
 
 test "footer LSP and Vim search formatting" {
     var buf: [64]u8 = undefined;
-    try std.testing.expectEqualStrings("zls · Ready", formatLspLabel(&buf, .{
+    try std.testing.expectEqualStrings("zls", formatLspLabel(&buf, .{
         .status = .ready,
         .server_name = "zls",
         .language_id = "zig",
@@ -274,7 +350,7 @@ test "footer LSP and Vim search formatting" {
         .diagnostics = .{},
         .has_file = true,
     }));
-    try std.testing.expectEqualStrings("zls · Starting", formatLspLabel(&buf, .{
+    try std.testing.expectEqualStrings("zls", formatLspLabel(&buf, .{
         .status = .starting,
         .server_name = "zls",
         .language_id = "zig",
@@ -282,7 +358,7 @@ test "footer LSP and Vim search formatting" {
         .diagnostics = .{},
         .has_file = true,
     }));
-    try std.testing.expectEqualStrings("LSP · Off", formatLspLabel(&buf, .{
+    try std.testing.expectEqualStrings("LSP", formatLspLabel(&buf, .{
         .status = .off,
         .server_name = "",
         .language_id = "markdown",
@@ -294,4 +370,12 @@ test "footer LSP and Vim search formatting" {
     var sbuf: [32]u8 = undefined;
     try std.testing.expectEqualStrings("/main", formatVimSearch(&sbuf, false, "main"));
     try std.testing.expectEqualStrings("?err", formatVimSearch(&sbuf, true, "err"));
+
+    try std.testing.expectEqual(VimDisplayMode.normal, resolveVimDisplay(.{ .mode = .normal }, false));
+    try std.testing.expectEqual(VimDisplayMode.insert, resolveVimDisplay(.{ .mode = .insert }, false));
+    try std.testing.expectEqual(VimDisplayMode.visual, resolveVimDisplay(.{ .mode = .visual }, false));
+    try std.testing.expectEqual(VimDisplayMode.visual_line, resolveVimDisplay(.{ .mode = .visual_line }, false));
+    try std.testing.expectEqual(VimDisplayMode.operator, resolveVimDisplay(.{ .mode = .normal, .op = 'd' }, false));
+    try std.testing.expectEqual(VimDisplayMode.replace, resolveVimDisplay(.{ .mode = .normal, .pending_key = 'r' }, false));
+    try std.testing.expectEqual(VimDisplayMode.command, resolveVimDisplay(.{ .mode = .normal }, true));
 }

@@ -1,18 +1,17 @@
 //! The settings page's sidebar: a search field, then one row per pane.
 
 const gooey = @import("gooey");
-const components = @import("gooey-components");
 const theme = @import("../theme.zig");
 const AppState = @import("../state.zig").AppState;
 const field = @import("../ui/field.zig");
 const settings_actions = @import("settings_actions.zig");
 const panes = @import("settings_panes.zig");
 const clickable = @import("../ui/clickable.zig");
+const icons = @import("../ui/icons.zig");
+const IconView = @import("../ui/icon_view.zig").IconView;
 
 const ui = gooey.ui;
 const Cx = gooey.Cx;
-const Svg = components.Svg;
-const Lucide = components.Lucide;
 
 pub const SettingsNav = struct {
     height: f32,
@@ -59,7 +58,7 @@ const Search = struct {
             .padding = .{ .each = .{ .top = 0, .right = 8, .bottom = 0, .left = 9 } },
             .gap = 4,
         }, .{
-            Svg{ .path = Lucide.search, .size = 14, .no_fill = true, .stroke_color = theme.color.muted, .stroke_width = 1.6 },
+            IconView{ .icon = icons.search, .size = 14, .color = theme.color.muted },
             field.bare("settings-search", .{
                 .bind = &self.s.settings_query,
                 .placeholder = "Search Settings",
@@ -96,7 +95,7 @@ const Item = struct {
                 .background = self.pane.tint,
                 .alignment = .{ .main = .center, .cross = .center },
             }, .{
-                Svg{ .path = self.pane.icon, .size = 12, .no_fill = true, .stroke_color = gooey.Color.white, .stroke_width = 1.5 },
+                IconView{ .icon = self.pane.icon, .size = 13, .color = gooey.Color.white },
             }),
             ui.text(self.pane.name, .{
                 .size = theme.settings.text_size,

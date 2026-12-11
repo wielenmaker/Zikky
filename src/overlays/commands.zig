@@ -14,6 +14,8 @@ const find = @import("../editor/find.zig");
 const save = @import("../editor/save.zig");
 const settings_window = @import("../settings/settings_window.zig");
 const shortcuts = @import("../shortcuts/shortcuts.zig");
+const lsp_client = @import("../lsp/client.zig");
+const autocomplete = @import("autocomplete.zig");
 
 const Run = *const fn (*AppState, *gooey.Window) void;
 
@@ -48,6 +50,9 @@ pub const root = [_]Command{
     .{ .title = "Toggle Vim Mode", .run = flip(.vim_mode) },
     .{ .title = "Toggle Word Wrap", .run = flip(.soft_wrap) },
     .{ .title = "Toggle Line Numbers", .run = flip(.line_numbers) },
+    .{ .title = "LSP: Trigger Completion", .run = autocomplete.triggerCommand },
+    .{ .title = "LSP: Restart Server", .run = lsp_client.restartCommand },
+    .{ .title = "LSP: Stop Server", .run = lsp_client.stopCommand },
 };
 
 fn flip(comptime sw: Settings.Switch) Run {

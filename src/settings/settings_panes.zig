@@ -2,7 +2,7 @@
 
 const std = @import("std");
 const gooey = @import("gooey");
-const Lucide = @import("gooey-components").Lucide;
+const icons = @import("../ui/icons.zig");
 const Switch = @import("settings.zig").Settings.Switch;
 const shortcuts = @import("../shortcuts/shortcuts.zig");
 
@@ -16,7 +16,7 @@ pub const Section = struct { title: []const u8, rows: []const Row };
 
 pub const Pane = struct {
     name: []const u8,
-    icon: []const u8,
+    icon: icons.Icon,
     tint: Color,
     sections: []const Section,
 
@@ -39,7 +39,7 @@ fn contains(text: []const u8, q: []const u8) bool {
 }
 
 pub const panes = [_]Pane{
-    .{ .name = "Appearance", .icon = Lucide.palette, .tint = Color.hex(0xa855f7), .sections = &.{
+    .{ .name = "Appearance", .icon = icons.theme, .tint = Color.hex(0xa855f7), .sections = &.{
         .{ .title = "Theme", .rows = &.{.{ .label = "Appearance", .control = .theme }} },
         // The preview's label isn't shown; it lets a search for a theme find the pane.
         .{ .title = "", .rows = &.{.{ .label = "Light Dark System", .control = .preview }} },
@@ -48,7 +48,7 @@ pub const panes = [_]Pane{
             .{ .label = "Font size", .control = .font_size },
         } },
     } },
-    .{ .name = "Editor", .icon = Lucide.square_pen, .tint = Color.hex(0x3b82f6), .sections = &.{
+    .{ .name = "Editor", .icon = icons.file_code, .tint = Color.hex(0x3b82f6), .sections = &.{
         .{ .title = "Editing", .rows = &.{
             .{ .label = "Vim mode", .control = .{ .toggle = .vim_mode } },
             .{ .label = "Wrap long lines", .control = .{ .toggle = .soft_wrap } },
@@ -56,18 +56,18 @@ pub const panes = [_]Pane{
             .{ .label = "Smooth caret", .control = .{ .toggle = .smooth_caret } },
         } },
     } },
-    .{ .name = "Files", .icon = Lucide.folder, .tint = Color.hex(0xf59e0b), .sections = &.{
+    .{ .name = "Files", .icon = icons.folder_closed, .tint = Color.hex(0xf59e0b), .sections = &.{
         .{ .title = "File Tree", .rows = &.{
             .{ .label = "Show hidden files", .control = .{ .toggle = .show_hidden } },
             .{ .label = "Excluded folders", .control = .exclude },
         } },
     } },
-    .{ .name = "Session", .icon = Lucide.history, .tint = Color.hex(0x22c55e), .sections = &.{
+    .{ .name = "Session", .icon = icons.tabs, .tint = Color.hex(0x22c55e), .sections = &.{
         .{ .title = "Startup", .rows = &.{
             .{ .label = "Reopen the last folder and file", .control = .{ .toggle = .restore_session } },
         } },
     } },
-    .{ .name = "Keyboard", .icon = Lucide.keyboard, .tint = Color.hex(0x64748b), .sections = &.{
+    .{ .name = "Keyboard", .icon = icons.command, .tint = Color.hex(0x64748b), .sections = &.{
         .{ .title = "Shortcuts", .rows = &shortcut_rows },
     } },
 };

@@ -18,6 +18,8 @@ pub const Mode = enum { normal, insert, visual, visual_line };
 /// Snapshot of the live Vim status for the footer bar.
 pub const Status = struct {
     mode: Mode = .normal,
+    op: ?u8 = null,
+    pending_key: ?u8 = null,
     pending_buf: [24]u8 = undefined,
     pending_len: usize = 0,
 
@@ -160,6 +162,8 @@ const Vim = struct {
     pub fn status(self: *const Vim) Status {
         var out = Status{ .mode = self.mode };
         if (self.mode != .insert) {
+            out.op = self.op;
+            out.pending_key = self.pending;
             const p = formatPending(&out.pending_buf, self.op_count, self.op, self.count, self.pending);
             out.pending_len = p.len;
         }
@@ -183,6 +187,8 @@ const Vim = struct {
         const t = ta.getText();
         const i = self.at(ta);
         if (p) |first| return self.pair(ta, first, c, o, n, counted);
+        // As in LazyVim: a bare `j` / `k` moves by screen row (`gj` / `gk`); counts and operators take whole lines.
+        if ((c == 'j' or c == 'k') and !counted and o == null) return self.pair(ta, 'g', c, o, n, counted);
         if (self.motion(t, i, c, n, counted, o)) |tg| {
             if (o) |op| return self.operate(ta, op, i, tg);
             self.go(ta, tg);
@@ -268,7 +274,11 @@ const Vim = struct {
         const t = ta.getText();
         const i = self.at(ta);
         const tg: Target = switch (first) {
-            'g' => if (c == 'g') .{ .pos = m.firstNonBlank(t, m.vertical(t, 0, if (counted) @intCast(n - 1) else 0, 0)), .lines = true } else return,
+            'g' => switch (c) {
+                'g' => .{ .pos = m.firstNonBlank(t, m.vertical(t, 0, if (counted) @intCast(n - 1) else 0, 0)), .lines = true },
+                'j', 'k' => .{ .pos = self.rows(ta, i, if (c == 'j') @intCast(n) else -@as(isize, @intCast(n))) },
+                else => return,
+            },
             'r' => return replace(ta, i, c),
             'i', 'a' => {
                 const r = m.object(t, i, c, first == 'a') orelse return;
@@ -287,7 +297,24 @@ const Vim = struct {
         };
         if (o) |op| return self.operate(ta, op, i, tg);
         self.go(ta, tg);
+        if (first == 'g' and c != 'g') self.col_at = self.cur;
         if (self.visual()) self.show(ta);
+    }
+
+    /// `n` screen rows down (up when negative): wrapped rows count, at the column kept within the row.
+    fn rows(self: *Vim, ta: *TextAreaState, i: usize, n: isize) usize {
+        const t = ta.getText();
+        const r = ta.lineForOffset(i);
+        if (i != self.col_at) self.col = i - ta.lineStartOffset(r);
+        const last: isize = @intCast(ta.lineCount() -| 1);
+        const to: usize = @intCast(std.math.clamp(@as(isize, @intCast(r)) + n, 0, last));
+        const a = ta.lineStartOffset(to);
+        var e = ta.lineEndOffset(to);
+        // A wrapped row ends where the next begins; stay on this one.
+        if (e > a and e < t.len and t[e] != '\n') e = m.prev(t, e);
+        var j = a + @min(self.col, e - a);
+        while (j > a and j < t.len and t[j] & 0xc0 == 0x80) j -= 1;
+        return j;
     }
 
     fn wantCol(self: *Vim, t: []const u8, i: usize) usize {
@@ -504,9 +531,16 @@ test "vim status formatting" {
     const st_norm = v_norm.status();
     try std.testing.expectEqualStrings("NORMAL", st_norm.label());
     try std.testing.expectEqualStrings("2d", st_norm.pending());
+    try std.testing.expectEqual(@as(?u8, 'd'), st_norm.op);
 
-    const v_ins = Vim{ .mode = .insert, .count = 5 };
+    const v_rep = Vim{ .mode = .normal, .pending = 'r' };
+    const st_rep = v_rep.status();
+    try std.testing.expectEqual(@as(?u8, 'r'), st_rep.pending_key);
+
+    const v_ins = Vim{ .mode = .insert, .count = 5, .op = 'd', .pending = 'r' };
     const st_ins = v_ins.status();
     try std.testing.expectEqualStrings("INSERT", st_ins.label());
     try std.testing.expectEqualStrings("", st_ins.pending());
+    try std.testing.expectEqual(@as(?u8, null), st_ins.op);
+    try std.testing.expectEqual(@as(?u8, null), st_ins.pending_key);
 }

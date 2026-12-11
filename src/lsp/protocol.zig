@@ -16,12 +16,25 @@ pub const Capabilities = struct {
     text_document_sync: SyncKind = .none,
     hover: bool = false,
     completion: bool = false,
+    completion_triggers: [16]u8 = undefined,
+    completion_trigger_count: u8 = 0,
     definition: bool = false,
     references: bool = false,
     formatting: bool = false,
     diagnostics: bool = false,
     rename: bool = false,
     code_action: bool = false,
+
+    pub fn isCompletionTrigger(self: Capabilities, ch: u8) bool {
+        if (!self.completion) return false;
+        if (self.completion_trigger_count == 0) {
+            return ch == '.' or ch == ':';
+        }
+        for (self.completion_triggers[0..self.completion_trigger_count]) |t| {
+            if (t == ch) return true;
+        }
+        return false;
+    }
 };
 
 /// LSP `DiagnosticSeverity` (1 = Error, 2 = Warning, 3 = Information, 4 = Hint).
@@ -49,6 +62,56 @@ pub const Position = struct {
 pub const Range = struct {
     start: Position = .{},
     end: Position = .{},
+};
+
+pub const max_file_diagnostics: usize = 16;
+
+/// One parsed LSP diagnostic with 0-based start/end position, optional code, and message.
+pub const Diagnostic = struct {
+    line: u32 = 0,
+    character: u32 = 0,
+    end_line: u32 = 0,
+    end_character: u32 = 0,
+    severity: Severity = .err,
+    code_buf: [48]u8 = undefined,
+    code_len: usize = 0,
+    source_buf: [32]u8 = undefined,
+    source_len: usize = 0,
+    msg_buf: [160]u8 = undefined,
+    msg_len: usize = 0,
+
+    pub fn code(self: *const Diagnostic) []const u8 {
+        return self.code_buf[0..self.code_len];
+    }
+
+    pub fn source(self: *const Diagnostic) []const u8 {
+        return self.source_buf[0..self.source_len];
+    }
+
+    pub fn message(self: *const Diagnostic) []const u8 {
+        return self.msg_buf[0..self.msg_len];
+    }
+
+    pub fn setMessage(self: *Diagnostic, raw: []const u8) void {
+        var out: usize = 0;
+        var prev_space = true;
+        for (raw) |ch| {
+            if (out >= self.msg_buf.len) break;
+            if (ch == '\r' or ch == '\n' or ch == '\t' or ch == ' ') {
+                if (!prev_space) {
+                    self.msg_buf[out] = ' ';
+                    out += 1;
+                    prev_space = true;
+                }
+            } else {
+                self.msg_buf[out] = ch;
+                out += 1;
+                prev_space = false;
+            }
+        }
+        while (out > 0 and self.msg_buf[out - 1] == ' ') out -= 1;
+        self.msg_len = out;
+    }
 };
 
 /// Diagnostic counts for one file or across the workspace.
@@ -167,6 +230,14 @@ fn isUriPathSafe(b: u8) bool {
 
 /// Builds a framed JSON-RPC `initialize` request for `root_uri`.
 pub fn encodeInitialize(allocator: std.mem.Allocator, id: u64, root_uri: ?[]const u8) ![]u8 {
+    const Folder = struct { uri: []const u8, name: []const u8 };
+    var one_folder: [1]Folder = undefined;
+    const workspace_folders: ?[]const Folder = if (root_uri) |uri| blk: {
+        const name = std.fs.path.basename(uri);
+        one_folder[0] = .{ .uri = uri, .name = if (name.len > 0) name else "workspace" };
+        break :blk one_folder[0..1];
+    } else null;
+
     const payload = try std.json.Stringify.valueAlloc(allocator, .{
         .jsonrpc = "2.0",
         .id = id,
@@ -174,14 +245,27 @@ pub fn encodeInitialize(allocator: std.mem.Allocator, id: u64, root_uri: ?[]cons
         .params = .{
             .processId = @as(?i32, null),
             .rootUri = root_uri,
-            .clientInfo = .{ .name = "Zikky", .version = "0.0.3" },
+            .workspaceFolders = workspace_folders,
+            .clientInfo = .{ .name = "Zikky", .version = "0.0.4" },
             .capabilities = .{
+                .workspace = .{
+                    .workspaceFolders = true,
+                    .configuration = false,
+                },
+                .window = .{
+                    .workDoneProgress = false,
+                },
                 .textDocument = .{
                     .synchronization = .{ .didSave = true },
                     .publishDiagnostics = .{ .relatedInformation = false },
                     .hover = .{ .contentFormat = &.{"plaintext"} },
                     .completion = .{ .completionItem = .{ .snippetSupport = false } },
                     .definition = .{ .linkSupport = false },
+                    .codeAction = .{
+                        .codeActionLiteralSupport = .{
+                            .codeActionKind = .{ .valueSet = &.{ "quickfix", "refactor", "source" } },
+                        },
+                    },
                 },
             },
         },
@@ -240,6 +324,29 @@ pub fn encodeDidClose(allocator: std.mem.Allocator, uri: []const u8) ![]u8 {
     return encodeFrame(allocator, payload);
 }
 
+/// Builds a framed JSON-RPC `textDocument/didSave` notification.
+pub fn encodeDidSave(allocator: std.mem.Allocator, uri: []const u8, text: ?[]const u8) ![]u8 {
+    const payload = if (text) |body|
+        try std.json.Stringify.valueAlloc(allocator, .{
+            .jsonrpc = "2.0",
+            .method = "textDocument/didSave",
+            .params = .{
+                .textDocument = .{ .uri = uri },
+                .text = body,
+            },
+        }, .{})
+    else
+        try std.json.Stringify.valueAlloc(allocator, .{
+            .jsonrpc = "2.0",
+            .method = "textDocument/didSave",
+            .params = .{
+                .textDocument = .{ .uri = uri },
+            },
+        }, .{});
+    defer allocator.free(payload);
+    return encodeFrame(allocator, payload);
+}
+
 /// Builds a framed JSON-RPC `shutdown` request.
 pub fn encodeShutdown(allocator: std.mem.Allocator, id: u64) ![]u8 {
     const payload = try std.json.Stringify.valueAlloc(allocator, .{
@@ -252,13 +359,61 @@ pub fn encodeShutdown(allocator: std.mem.Allocator, id: u64) ![]u8 {
     return encodeFrame(allocator, payload);
 }
 
+/// Builds a framed JSON-RPC `exit` notification.
+pub fn encodeExit(allocator: std.mem.Allocator) ![]u8 {
+    return encodeFrame(allocator, "{\"jsonrpc\":\"2.0\",\"method\":\"exit\",\"params\":null}");
+}
+
+/// Builds a framed JSON-RPC response for a server-to-client request (`raw_id` is already JSON-encoded).
+pub fn encodeResponse(allocator: std.mem.Allocator, raw_id: []const u8, result_json: []const u8) ![]u8 {
+    const payload = try std.fmt.allocPrint(allocator, "{{\"jsonrpc\":\"2.0\",\"id\":{s},\"result\":{s}}}", .{ raw_id, result_json });
+    defer allocator.free(payload);
+    return encodeFrame(allocator, payload);
+}
+
+pub const ServerRequest = struct {
+    id_buf: [64]u8 = undefined,
+    id_len: usize = 0,
+    method_buf: [128]u8 = undefined,
+    method_len: usize = 0,
+
+    pub fn rawId(self: *const ServerRequest) []const u8 {
+        return self.id_buf[0..self.id_len];
+    }
+
+    pub fn method(self: *const ServerRequest) []const u8 {
+        return self.method_buf[0..self.method_len];
+    }
+};
+
+pub const LanguageStatus = struct {
+    type_buf: [64]u8 = undefined,
+    type_len: usize = 0,
+    msg_buf: [128]u8 = undefined,
+    msg_len: usize = 0,
+
+    pub fn kind(self: *const LanguageStatus) []const u8 {
+        return self.type_buf[0..self.type_len];
+    }
+
+    pub fn message(self: *const LanguageStatus) []const u8 {
+        return self.msg_buf[0..self.msg_len];
+    }
+};
+
 pub const PublishedDiagnostics = struct {
     uri_buf: [std.fs.max_path_bytes]u8 = undefined,
     uri_len: usize = 0,
     summary: DiagnosticsSummary = .{},
+    items: [max_file_diagnostics]Diagnostic = undefined,
+    item_count: usize = 0,
 
     pub fn uri(self: *const PublishedDiagnostics) []const u8 {
         return self.uri_buf[0..self.uri_len];
+    }
+
+    pub fn diagnostics(self: *const PublishedDiagnostics) []const Diagnostic {
+        return self.items[0..self.item_count];
     }
 };
 
@@ -287,6 +442,17 @@ pub fn parseInitializeCapabilities(allocator: std.mem.Allocator, json_bytes: []c
     }
     out.hover = isCapEnabled(caps.get("hoverProvider"));
     out.completion = isCapEnabled(caps.get("completionProvider"));
+    if (caps.get("completionProvider")) |cp| if (cp == .object) {
+        if (cp.object.get("triggerCharacters")) |tcv| if (tcv == .array) {
+            for (tcv.array.items) |item| {
+                if (out.completion_trigger_count >= out.completion_triggers.len) break;
+                if (item == .string and item.string.len == 1) {
+                    out.completion_triggers[out.completion_trigger_count] = item.string[0];
+                    out.completion_trigger_count += 1;
+                }
+            }
+        };
+    };
     out.definition = isCapEnabled(caps.get("definitionProvider"));
     out.references = isCapEnabled(caps.get("referencesProvider"));
     out.formatting = isCapEnabled(caps.get("documentFormattingProvider"));
@@ -332,10 +498,195 @@ pub fn parsePublishDiagnostics(allocator: std.mem.Allocator, json_bytes: []const
                     .integer => |n| n,
                     else => 1,
                 } else 1;
-                out.summary.add(Severity.fromInt(sev_int));
+                const sev = Severity.fromInt(sev_int);
+                out.summary.add(sev);
+
+                var diag = Diagnostic{ .severity = sev };
+                if (item.object.get("range")) |rv| if (rv == .object) {
+                    if (rv.object.get("start")) |sv| if (sv == .object) {
+                        if (sv.object.get("line")) |lv| if (lv == .integer and lv.integer >= 0) {
+                            diag.line = @intCast(lv.integer);
+                        };
+                        if (sv.object.get("character")) |cv| if (cv == .integer and cv.integer >= 0) {
+                            diag.character = @intCast(cv.integer);
+                        };
+                    };
+                    diag.end_line = diag.line;
+                    diag.end_character = diag.character;
+                    if (rv.object.get("end")) |ev| if (ev == .object) {
+                        if (ev.object.get("line")) |lv| if (lv == .integer and lv.integer >= 0) {
+                            diag.end_line = @intCast(lv.integer);
+                        };
+                        if (ev.object.get("character")) |cv| if (cv == .integer and cv.integer >= 0) {
+                            diag.end_character = @intCast(cv.integer);
+                        };
+                    };
+                };
+                if (item.object.get("code")) |cv| {
+                    switch (cv) {
+                        .string => |cs| {
+                            diag.code_len = @min(cs.len, diag.code_buf.len);
+                            @memcpy(diag.code_buf[0..diag.code_len], cs[0..diag.code_len]);
+                        },
+                        .integer => |ci| {
+                            const formatted = std.fmt.bufPrint(&diag.code_buf, "{d}", .{ci}) catch "";
+                            diag.code_len = formatted.len;
+                        },
+                        else => {},
+                    }
+                }
+                if (item.object.get("source")) |sv| if (sv == .string) {
+                    diag.source_len = @min(sv.string.len, diag.source_buf.len);
+                    @memcpy(diag.source_buf[0..diag.source_len], sv.string[0..diag.source_len]);
+                };
+                if (item.object.get("message")) |mv| if (mv == .string) {
+                    diag.setMessage(mv.string);
+                };
+
+                if (out.item_count < max_file_diagnostics) {
+                    out.items[out.item_count] = diag;
+                    out.item_count += 1;
+                } else {
+                    // Replace the lowest-priority stored diagnostic if this one is more severe.
+                    var worst_idx: ?usize = null;
+                    var worst_sev: u8 = @intFromEnum(sev);
+                    for (out.items[0..out.item_count], 0..) |stored, idx| {
+                        const s_val = @intFromEnum(stored.severity);
+                        if (s_val > worst_sev) {
+                            worst_sev = s_val;
+                            worst_idx = idx;
+                        }
+                    }
+                    if (worst_idx) |idx| out.items[idx] = diag;
+                }
             }
         }
     }
+    return out;
+}
+
+/// Converts a UTF-8 byte offset into an LSP 0-based `(line, UTF-16 character)` position.
+pub fn byteOffsetToPosition(text: []const u8, byte_offset: usize) Position {
+    const clamped = @min(byte_offset, text.len);
+    var line: u32 = 0;
+    var line_start: usize = 0;
+    var i: usize = 0;
+    while (i < clamped) : (i += 1) {
+        if (text[i] == '\n') {
+            line += 1;
+            line_start = i + 1;
+        }
+    }
+    var utf16_col: u32 = 0;
+    var j = line_start;
+    while (j < clamped) {
+        const seq_len = std.unicode.utf8ByteSequenceLength(text[j]) catch 1;
+        if (j + seq_len > clamped) break;
+        const cp = std.unicode.utf8Decode(text[j .. j + seq_len]) catch {
+            utf16_col += 1;
+            j += 1;
+            continue;
+        };
+        utf16_col += if (cp >= 0x10000) 2 else 1;
+        j += seq_len;
+    }
+    return .{ .line = line, .character = utf16_col };
+}
+
+/// Converts an LSP 0-based `(line, UTF-16 character)` position into a UTF-8 byte offset.
+pub fn positionToByteOffset(text: []const u8, pos: Position) usize {
+    var line: u32 = 0;
+    var i: usize = 0;
+    while (i < text.len and line < pos.line) : (i += 1) {
+        if (text[i] == '\n') line += 1;
+    }
+    if (line < pos.line) return text.len;
+    var utf16_col: u32 = 0;
+    while (i < text.len and text[i] != '\n' and text[i] != '\r' and utf16_col < pos.character) {
+        const seq_len = std.unicode.utf8ByteSequenceLength(text[i]) catch 1;
+        if (i + seq_len > text.len) break;
+        const cp = std.unicode.utf8Decode(text[i .. i + seq_len]) catch {
+            utf16_col += 1;
+            i += 1;
+            continue;
+        };
+        utf16_col += if (cp >= 0x10000) 2 else 1;
+        i += seq_len;
+    }
+    return i;
+}
+
+/// Returns the numeric JSON-RPC `id` if `json_bytes` is a response (no `method`, has `id`).
+pub fn parseResponseId(allocator: std.mem.Allocator, json_bytes: []const u8) !?u64 {
+    const parsed = try std.json.parseFromSlice(std.json.Value, allocator, json_bytes, .{});
+    defer parsed.deinit();
+    const root = switch (parsed.value) {
+        .object => |o| o,
+        else => return null,
+    };
+    if (root.get("method") != null) return null;
+    const id_val = root.get("id") orelse return null;
+    return switch (id_val) {
+        .integer => |n| if (n >= 0) @intCast(n) else null,
+        else => null,
+    };
+}
+
+/// Parses a server-to-client JSON-RPC request (messages carrying both `id` and `method`).
+pub fn parseServerRequest(allocator: std.mem.Allocator, json_bytes: []const u8) !?ServerRequest {
+    const parsed = try std.json.parseFromSlice(std.json.Value, allocator, json_bytes, .{});
+    defer parsed.deinit();
+    const root = switch (parsed.value) {
+        .object => |o| o,
+        else => return null,
+    };
+    const id_val = root.get("id") orelse return null;
+    if (id_val == .null) return null;
+    const method_val = root.get("method") orelse return null;
+    const method_str = switch (method_val) {
+        .string => |s| s,
+        else => return null,
+    };
+    const encoded_id = try std.json.Stringify.valueAlloc(allocator, id_val, .{});
+    defer allocator.free(encoded_id);
+    if (encoded_id.len == 0 or encoded_id.len > 64) return null;
+
+    var out = ServerRequest{};
+    out.id_len = encoded_id.len;
+    @memcpy(out.id_buf[0..out.id_len], encoded_id);
+    out.method_len = @min(method_str.len, out.method_buf.len);
+    @memcpy(out.method_buf[0..out.method_len], method_str[0..out.method_len]);
+    return out;
+}
+
+/// Parses JDTLS's `language/status` notification (`type` + `message`).
+pub fn parseLanguageStatus(allocator: std.mem.Allocator, json_bytes: []const u8) !?LanguageStatus {
+    const parsed = try std.json.parseFromSlice(std.json.Value, allocator, json_bytes, .{});
+    defer parsed.deinit();
+    const root = switch (parsed.value) {
+        .object => |o| o,
+        else => return null,
+    };
+    const method_val = root.get("method") orelse return null;
+    const method_str = switch (method_val) {
+        .string => |s| s,
+        else => return null,
+    };
+    if (!std.mem.eql(u8, method_str, "language/status")) return null;
+    const params_val = root.get("params") orelse return null;
+    const params = switch (params_val) {
+        .object => |o| o,
+        else => return null,
+    };
+    var out = LanguageStatus{};
+    if (params.get("type")) |tv| if (tv == .string) {
+        out.type_len = @min(tv.string.len, out.type_buf.len);
+        @memcpy(out.type_buf[0..out.type_len], tv.string[0..out.type_len]);
+    };
+    if (params.get("message")) |mv| if (mv == .string) {
+        out.msg_len = @min(mv.string.len, out.msg_buf.len);
+        @memcpy(out.msg_buf[0..out.msg_len], mv.string[0..out.msg_len]);
+    };
     return out;
 }
 
@@ -412,6 +763,8 @@ test "initialize request and capability parsing" {
     try std.testing.expectEqual(SyncKind.incremental, caps.text_document_sync);
     try std.testing.expect(caps.hover);
     try std.testing.expect(caps.completion);
+    try std.testing.expect(caps.isCompletionTrigger('.'));
+    try std.testing.expect(!caps.isCompletionTrigger(','));
     try std.testing.expect(caps.definition);
     try std.testing.expect(!caps.references);
     try std.testing.expect(caps.formatting);
@@ -446,4 +799,44 @@ test "publishDiagnostics parsing and fileUri" {
     try std.testing.expectEqualStrings("file:///tmp/my%20file.zig", fileUri(&uri_buf, "/tmp/my file.zig").?);
     try std.testing.expectEqualStrings("file:///already/uri.zig", fileUri(&uri_buf, "file:///already/uri.zig").?);
     try std.testing.expectEqual(@as(?[]const u8, null), fileUri(&uri_buf, ""));
+
+    // Individual diagnostic details (line, message) are preserved alongside counts.
+    const diags = pub_diag.diagnostics();
+    try std.testing.expectEqual(@as(usize, 5), diags.len);
+    try std.testing.expectEqualStrings("undeclared identifier", diags[0].message());
+    try std.testing.expectEqual(Severity.err, diags[0].severity);
+}
+
+test "server request, language status, didSave, and response codecs" {
+    const a = std.testing.allocator;
+
+    const req = (try parseServerRequest(a, "{\"jsonrpc\":\"2.0\",\"id\":\"reg-1\",\"method\":\"client/registerCapability\",\"params\":{}}")).?;
+    try std.testing.expectEqualStrings("\"reg-1\"", req.rawId());
+    try std.testing.expectEqualStrings("client/registerCapability", req.method());
+
+    const resp = try encodeResponse(a, req.rawId(), "null");
+    defer a.free(resp);
+    const resp_frame = (try nextFrame(resp)).?;
+    try std.testing.expectEqualStrings("{\"jsonrpc\":\"2.0\",\"id\":\"reg-1\",\"result\":null}", resp_frame.body);
+
+    const num_req = (try parseServerRequest(a, "{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"workspace/configuration\",\"params\":{}}")).?;
+    try std.testing.expectEqualStrings("7", num_req.rawId());
+
+    // Notifications (no id) are not server requests.
+    try std.testing.expectEqual(@as(?ServerRequest, null), try parseServerRequest(a, "{\"jsonrpc\":\"2.0\",\"method\":\"window/logMessage\",\"params\":{}}"));
+
+    const st = (try parseLanguageStatus(a, "{\"jsonrpc\":\"2.0\",\"method\":\"language/status\",\"params\":{\"type\":\"ServiceReady\",\"message\":\"ServiceReady\"}}")).?;
+    try std.testing.expectEqualStrings("ServiceReady", st.kind());
+    try std.testing.expectEqualStrings("ServiceReady", st.message());
+
+    const save_msg = try encodeDidSave(a, "file:///tmp/App.java", "class App {}");
+    defer a.free(save_msg);
+    const save_frame = (try nextFrame(save_msg)).?;
+    try std.testing.expect(std.mem.indexOf(u8, save_frame.body, "\"textDocument/didSave\"") != null);
+    try std.testing.expect(std.mem.indexOf(u8, save_frame.body, "class App {}") != null);
+
+    const exit_msg = try encodeExit(a);
+    defer a.free(exit_msg);
+    const exit_frame = (try nextFrame(exit_msg)).?;
+    try std.testing.expect(std.mem.indexOf(u8, exit_frame.body, "\"method\":\"exit\"") != null);
 }

@@ -9,6 +9,7 @@ const tabs = @import("editor/tabs.zig");
 const picker = @import("overlays/picker.zig");
 const find = @import("editor/find.zig");
 const palette = @import("overlays/palette.zig");
+const autocomplete = @import("overlays/autocomplete.zig");
 const terminal = @import("terminal/terminal.zig");
 const lsp = @import("lsp/lsp.zig");
 const Settings = @import("settings/settings.zig").Settings;
@@ -43,6 +44,8 @@ pub const AppState = struct {
     palette: palette.Palette = .{},
     /// The find bar (⌘F, vim's `/`).
     find: find.Find = .{},
+    /// LSP autocomplete popover (auto-triggered on typing / trigger chars or Ctrl+Space).
+    autocomplete: autocomplete.Autocomplete = .{},
     /// Hidden with ⌘\ or the panel buttons; the editor then fills the window.
     sidebar_open: bool = true,
     /// Editor line height at the default size, read at start; the tree's

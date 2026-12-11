@@ -13,6 +13,7 @@ const Session = @import("term_session.zig").Session;
 
 const components = @import("gooey-components");
 const IconButton = @import("../ui/icon_button.zig").IconButton;
+const icons = @import("../ui/icons.zig");
 
 const ui = gooey.ui;
 const Cx = gooey.Cx;
@@ -87,7 +88,7 @@ const Header = struct {
             .alignment = .{ .main = .space_between, .cross = .center },
         }, .{
             ui.text("Terminal", .{ .size = 12, .color = theme.color.muted, .weight = .medium }),
-            IconButton{ .icon = components.Lucide.x, .icon_size = 14, .on_click = cx.command(terminal.close) },
+            IconButton{ .icon = icons.Icon.simple(components.Lucide.x), .icon_size = 14, .on_click = cx.command(terminal.close) },
         }));
     }
 };
