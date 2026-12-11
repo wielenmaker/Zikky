@@ -13,6 +13,7 @@ const IconButton = @import("../ui/icon_button.zig").IconButton;
 const FileIcon = @import("../ui/file_icon.zig").FileIcon;
 const fade_label = @import("../ui/fade_label.zig");
 const clickable = @import("../ui/clickable.zig");
+const glass_pill = @import("../ui/glass_pill.zig");
 
 const ui = gooey.ui;
 const Cx = gooey.Cx;
@@ -74,17 +75,16 @@ const Tab = struct {
 
     pub fn render(self: @This(), cx: *Cx) void {
         const kind = file_kind.of(self.name);
-        cx.render(clickable.box(.{
-            .fill = if (self.shown) theme.color.tab_bg else Color.transparent,
-            .on_click = cx.commandWith(self.index, tab_actions.select),
-        }, .{
+        const on_click = cx.commandWith(self.index, tab_actions.select);
+        const pill_props = ui.Box{
             .height = height,
             .direction = .row,
             .gap = 9,
             .alignment = .{ .cross = .center },
             .padding = .{ .each = .{ .top = 0, .right = if (self.max_label == 0) 10 else 4, .bottom = 0, .left = 10 } },
             .corner_radius = height / 2,
-        }, .{
+        };
+        const content = .{
             // The file kind's logo, white on its color, in Rex's white ring.
             ui.box(.{
                 .padding = .{ .all = 2 },
@@ -110,6 +110,16 @@ const Tab = struct {
                 },
                 IconButton{ .icon = Lucide.x, .icon_size = 14, .on_click = cx.commandWith(self.index, tab_actions.close) },
             }),
-        }));
+        };
+        if (self.shown) {
+            cx.render(glass_pill.box(on_click, pill_props, content));
+        } else {
+            const hover_tint = if (theme.color.dark) Color.rgba(1, 1, 1, 0.05) else Color.rgba(1, 1, 1, 0.35);
+            cx.render(clickable.box(.{
+                .fill = Color.transparent,
+                .hover = hover_tint,
+                .on_click = on_click,
+            }, pill_props, content));
+        }
     }
 };
