@@ -11,6 +11,7 @@ const tab_actions = @import("tab_actions.zig");
 const file_kind = @import("../ui/file_kind.zig");
 const icons = @import("../ui/icons.zig");
 const IconButton = @import("../ui/icon_button.zig").IconButton;
+const IconView = @import("../ui/icon_view.zig").IconView;
 const FileIcon = @import("../ui/file_icon.zig").FileIcon;
 const fade_label = @import("../ui/fade_label.zig");
 const clickable = @import("../ui/clickable.zig");
@@ -94,7 +95,7 @@ const Tab = struct {
                     .color = if (self.shown) theme.color.tab_fg else theme.color.muted,
                     .paint = if (self.shown) fade_label.fadeTo("tab_bg") else fade_label.fadeTo("sidebar_bg"),
                 },
-                IconButton{ .icon = icons.Icon.simple(Lucide.x), .icon_size = 14, .on_click = cx.commandWith(self.index, tab_actions.close) },
+                TabCloseButton{ .on_click = cx.commandWith(self.index, tab_actions.close) },
             }),
         };
         if (self.shown) {
@@ -107,5 +108,23 @@ const Tab = struct {
                 .on_click = on_click,
             }, pill_props, content));
         }
+    }
+};
+
+/// Concentric circular close button inside a 30pt tab pill (22pt diameter,
+/// 4pt inset from the 15pt capsule end -> 11pt concentric radius).
+const TabCloseButton = struct {
+    on_click: ui.HandlerRef,
+
+    pub fn render(self: @This(), cx: *Cx) void {
+        const hover = if (theme.color.dark) Color.rgba(1, 1, 1, 0.11) else Color.rgba(0, 0, 0, 0.06);
+        cx.render(clickable.box(.{ .hover = hover, .on_click = self.on_click }, .{
+            .width = 22,
+            .height = 22,
+            .corner_radius = 11,
+            .alignment = .{ .main = .center, .cross = .center },
+        }, .{
+            IconView{ .icon = icons.Icon.simple(Lucide.x), .size = 13, .color = theme.color.muted },
+        }));
     }
 };

@@ -131,6 +131,7 @@ fn mainWindow() gooey.runtime.AppWindowOptions {
 test {
     _ = @import("tree/fs_tree.zig");
     _ = @import("ui/file_kind.zig");
+    _ = @import("ui/glass_pill.zig");
     _ = @import("syntax/syntax.zig");
     _ = @import("syntax/syntax_markup.zig");
     _ = @import("vim/vim.zig");
