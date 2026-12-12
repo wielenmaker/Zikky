@@ -1,5 +1,10 @@
-//! A liquid-glass pill surface with layered optical refraction, Fresnel
-//! specular rim highlights, and a soft dual-layer drop shadow underneath.
+//! A macOS Liquid Glass capsule surface modeled from native macOS 26+
+//! `NSGlassEffectView` / `.glassEffect(.regular, in: .capsule)` optics:
+//!   - whisper-soft dual-layer elevation shadow (offset downward, clean top edge)
+//!   - crisp directional outer hairline contour (strongest on curved side caps)
+//!   - analytical SDF opaque-composited glass body (prevents shadow bleed-through)
+//!   - curved inner optical meniscus along top & bottom lens walls
+//!   - razor-sharp directional Fresnel specular rim with subtle TL/BR sheen
 
 const std = @import("std");
 const gooey = @import("gooey");
@@ -11,7 +16,9 @@ const Color = gooey.Color;
 const PathMesh = gooey.scene.PathMesh;
 const PathInstance = gooey.scene.PathInstance;
 
-const arc_steps: usize = 24;
+/// 32 segments per 180° semicircle (~0.018pt max sagitta error on a 15pt cap).
+/// 4 concentric rings = 4 * 66 = 264 verts (<= 512), 3 * 66 * 6 = 1188 indices (<= 1530).
+const arc_steps: usize = 32;
 const ring_points: usize = 2 * (arc_steps + 1);
 
 pub fn Element(comptime Children: type) type {
@@ -26,15 +33,16 @@ pub fn Element(comptime Children: type) type {
             const dark = theme.color.dark;
             const radius = self.props.corner_radius;
 
+            // Grounded downward shadow without smudging above the top specular rim.
             const ambient: ui.ShadowConfig = if (dark)
-                .{ .blur_radius = 12, .offset_y = 3.5, .color = Color.rgba(0, 0, 0, 0.42) }
+                .{ .blur_radius = 8, .offset_y = 3.5, .color = Color.rgba(0, 0, 0, 0.22) }
             else
-                .{ .blur_radius = 10, .offset_y = 3.0, .color = Color.rgba(0, 0, 0, 0.06) };
+                .{ .blur_radius = 7, .offset_y = 3.5, .color = Color.rgba(0, 0, 0, 0.028) };
 
             const contact: ui.ShadowConfig = if (dark)
-                .{ .blur_radius = 2.5, .offset_y = 1.0, .color = Color.rgba(0, 0, 0, 0.24) }
+                .{ .blur_radius = 2.0, .offset_y = 1.2, .color = Color.rgba(0, 0, 0, 0.16) }
             else
-                .{ .blur_radius = 2.0, .offset_y = 1.0, .color = Color.rgba(0, 0, 0, 0.035) };
+                .{ .blur_radius = 1.8, .offset_y = 1.0, .color = Color.rgba(0, 0, 0, 0.022) };
 
             var pill_props = self.props;
             pill_props.background = Color.transparent;
@@ -89,136 +97,272 @@ fn paintHover(ctx: *ui.DrawContext) void {
     paint(ctx, true);
 }
 
+const Sample = struct {
+    cx: f32,
+    nx: f32,
+    ny: f32,
+};
+
+fn capsuleSample(i: usize, cx_l: f32, cx_r: f32) Sample {
+    const half_pi = std.math.pi * 0.5;
+    if (i <= arc_steps) {
+        const t = @as(f32, @floatFromInt(i)) / @as(f32, @floatFromInt(arc_steps));
+        const a = -half_pi + std.math.pi * t;
+        return .{ .cx = cx_r, .nx = @cos(a), .ny = @sin(a) };
+    } else {
+        const j = i - (arc_steps + 1);
+        const t = @as(f32, @floatFromInt(j)) / @as(f32, @floatFromInt(arc_steps));
+        const a = half_pi + std.math.pi * t;
+        return .{ .cx = cx_l, .nx = @cos(a), .ny = @sin(a) };
+    }
+}
+
+/// Apple Liquid Glass directional Fresnel angular profile:
+/// strong razor-sharp gleam along top & bottom straight walls (`|ny| = 1`),
+/// subtle TL/BR diagonal specular catchlight (`nx * ny > 0`), and clean
+/// specular-free left & right equators (`|ny| = 0`).
+fn fresnelAngle(nx: f32, ny: f32) f32 {
+    const abs_ny = @abs(ny);
+    const vert = std.math.pow(f32, abs_ny, 5.2);
+    const diag_raw = @max(@as(f32, 0.0), 2.0 * nx * ny);
+    const diag = 0.15 * std.math.pow(f32, diag_raw, 1.3);
+    return @min(@as(f32, 1.0), vert + diag);
+}
+
+/// Tight curved inner lens meniscus profile along top & bottom straight walls,
+/// tapering cleanly around the rounded shoulders so the curved caps stay crisp.
+fn meniscusAngleDark(nx: f32, ny: f32) f32 {
+    _ = nx;
+    return std.math.pow(f32, @abs(ny), 3.4);
+}
+
+fn meniscusAngleLight(nx: f32, ny: f32) f32 {
+    const abs_ny = @abs(ny);
+    const vert = std.math.pow(f32, abs_ny, 2.6);
+    const diag_raw = @max(@as(f32, 0.0), 2.0 * nx * ny);
+    return @min(@as(f32, 1.0), vert + 0.08 * diag_raw);
+}
+
+/// Dark mode outer hairline seam: crisp dark edge separation on the curved
+/// left/right caps (`|nx| -> 1`), tapering smoothly to 0 on top & bottom so
+/// the bright top/bottom rims sit cleanly against the titlebar.
+fn outerRimAngleDark(nx: f32, ny: f32) f32 {
+    _ = ny;
+    return std.math.pow(f32, @abs(nx), 2.4);
+}
+
+/// Light mode outer glass hairline: crisp cool-silver edge on left/right caps
+/// (`~#c1c0bf` on `#f4f3f1`), whispering down to `~#e5e4e3` on top/bottom edges.
+fn outerRimAngleLight(nx: f32, ny: f32) f32 {
+    _ = nx;
+    const side = 1.0 - std.math.pow(f32, @abs(ny), 1.8);
+    return 0.34 + 0.66 * side;
+}
+
+/// Mix two opaque colors linearly (`t = 0` -> `a`, `t = 1` -> `b`).
+fn mixColor(a: Color, b: Color, t: f32) Color {
+    return Color.rgba(
+        a.r + (b.r - a.r) * t,
+        a.g + (b.g - a.g) * t,
+        a.b + (b.b - a.b) * t,
+        1.0,
+    );
+}
+
 noinline fn paint(ctx: *ui.DrawContext, comptime hovered: bool) void {
     const w = ctx.width();
     const h = ctx.height();
     if (w < 4 or h < 4) return;
 
+    const r = @min(w, h) * 0.5;
     const dark = theme.color.dark;
-    const boost: f32 = if (hovered) 0.03 else 0.0;
 
-    // 1. Calm, airy frosted glass body (subtle Apple Liquid Glass uniformity).
-    var body = ui.LinearGradient.init(0, 0, 0, h);
     if (dark) {
-        _ = body
-            .addStopColor(0.00, Color.rgba(0.28, 0.28, 0.28, 0.58 + boost))
-            .addStopColor(0.45, Color.rgba(0.21, 0.21, 0.21, 0.68 + boost))
-            .addStopColor(0.85, Color.rgba(0.19, 0.19, 0.19, 0.70 + boost))
-            .addStopColor(1.00, Color.rgba(0.25, 0.25, 0.25, 0.62 + boost));
+        const hover_body: f32 = if (hovered) 0.03 else 0.0;
+        const hover_rim: f32 = if (hovered) 0.04 else 0.0;
+
+        // 1. Crisp 0.5pt outer dark contour on the curved left/right caps.
+        emitDirectionalBand(
+            ctx,
+            w,
+            h,
+            &.{ 0.5, 0.0 },
+            &.{ 1.0, 1.0 },
+            outerRimAngleDark,
+            Color.rgba(0.0, 0.0, 0.0, 0.0),
+            Color.rgba(0.0, 0.0, 0.0, 0.78),
+        );
+
+        // 2. Calm, crystal-clear smoked glass body (opaque-composited against
+        //    `sidebar_bg` so the drop shadow never muddies the pill interior).
+        const body = mixColor(theme.color.sidebar_bg, Color.rgba(0.95, 0.95, 1.0, 1.0), 0.137 + hover_body);
+        ctx.fillRoundedRect(0, 0, w, h, r, body);
+
+        // 3. Tight curved optical inner meniscus along top & bottom walls (6pt falloff).
+        emitDirectionalBand(
+            ctx,
+            w,
+            h,
+            &.{ 0.0, -1.0, -2.6, -6.0 },
+            &.{ 1.0, 0.72, 0.28, 0.0 },
+            meniscusAngleDark,
+            Color.rgba(1.0, 1.0, 1.0, 0.0),
+            Color.rgba(0.98, 0.98, 1.0, 0.088 + hover_body * 0.35),
+        );
+
+        // 4. Signature razor-sharp directional Fresnel specular rim (0..1.1pt inward).
+        emitDirectionalBand(
+            ctx,
+            w,
+            h,
+            &.{ 0.0, -0.45, -1.1 },
+            &.{ 1.0, 0.56, 0.0 },
+            fresnelAngle,
+            Color.rgba(1.0, 1.0, 1.0, 0.0),
+            Color.rgba(0.98, 0.98, 1.0, 0.355 + hover_rim),
+        );
     } else {
-        _ = body
-            .addStopColor(0.00, Color.rgba(1.0, 1.0, 1.0, 0.96 + boost))
-            .addStopColor(0.45, Color.rgba(0.992, 0.992, 0.992, 0.91 + boost))
-            .addStopColor(0.85, Color.rgba(0.985, 0.985, 0.985, 0.90 + boost))
-            .addStopColor(1.00, Color.rgba(1.0, 1.0, 1.0, 0.95 + boost));
-    }
-    fillPillGradient(ctx, 0, 0, w, h, &body);
+        const hover_body: f32 = if (hovered) 0.16 else 0.0;
 
-    // 2. Whisper-subtle optical light falloff inside the concentric capsule.
-    if (w > 4 and h > 4) {
-        var optics = ui.LinearGradient.init(0, 1.0, 0, h - 1.0);
-        if (dark) {
-            _ = optics
-                .addStopColor(0.00, Color.rgba(1.0, 1.0, 1.0, 0.07))
-                .addStopColor(0.30, Color.rgba(1.0, 1.0, 1.0, 0.015))
-                .addStopColor(0.55, Color.rgba(1.0, 1.0, 1.0, 0.0))
-                .addStopColor(0.80, Color.rgba(1.0, 1.0, 1.0, 0.0))
-                .addStopColor(1.00, Color.rgba(1.0, 1.0, 1.0, 0.04));
-        } else {
-            _ = optics
-                .addStopColor(0.00, Color.rgba(1.0, 1.0, 1.0, 0.22))
-                .addStopColor(0.30, Color.rgba(1.0, 1.0, 1.0, 0.04))
-                .addStopColor(0.55, Color.rgba(1.0, 1.0, 1.0, 0.0))
-                .addStopColor(0.80, Color.rgba(1.0, 1.0, 1.0, 0.0))
-                .addStopColor(1.00, Color.rgba(1.0, 1.0, 1.0, 0.14));
-        }
-        fillPillGradient(ctx, 1.0, 1.0, w - 2.0, h - 2.0, &optics);
-    }
+        // 1. Crisp 0.5pt outer glass hairline: clear silver edge on left/right caps,
+        //    whisper-soft hairline along top & bottom rims.
+        emitDirectionalBand(
+            ctx,
+            w,
+            h,
+            &.{ 0.5, 0.0 },
+            &.{ 1.0, 1.0 },
+            outerRimAngleLight,
+            Color.rgba(0.0, 0.0, 0.0, 0.0),
+            Color.rgba(0.0, 0.0, 0.0, 0.22),
+        );
 
-    // 3. Delicate inner optical bevel + fine Fresnel hairline.
-    if (dark) {
-        var glow = ui.LinearGradient.init(w * 0.15, 0, w * 0.85, h);
-        _ = glow
-            .addStopColor(0.00, Color.rgba(1.0, 1.0, 1.0, 0.05))
-            .addStopColor(0.45, Color.rgba(1.0, 1.0, 1.0, 0.008))
-            .addStopColor(1.00, Color.rgba(1.0, 1.0, 1.0, 0.035));
-        strokePillGradient(ctx, 0.5, 0.5, w - 1.0, h - 1.0, 2.2, &glow);
+        // 2. Airy crystal-clear glass body (opaque-composited against `sidebar_bg`
+        //    so the drop shadow underneath stays outside the glass interior).
+        const body = mixColor(theme.color.sidebar_bg, Color.rgba(1.0, 1.0, 1.0, 1.0), 0.10 + hover_body);
+        ctx.fillRoundedRect(0, 0, w, h, r, body);
 
-        var fresnel = ui.LinearGradient.init(w * 0.15, 0, w * 0.85, h);
-        _ = fresnel
-            .addStopColor(0.00, Color.rgba(1.0, 1.0, 1.0, 0.26))
-            .addStopColor(0.38, Color.rgba(1.0, 1.0, 1.0, 0.08))
-            .addStopColor(0.70, Color.rgba(1.0, 1.0, 1.0, 0.07))
-            .addStopColor(1.00, Color.rgba(1.0, 1.0, 1.0, 0.18));
-        strokePillGradient(ctx, 0, 0, w, h, 0.85, &fresnel);
-    } else {
-        // Barely-there inner edge softness (matches Apple's subtle liquid-glass lip).
-        var depth = ui.LinearGradient.init(0, 0, 0, h);
-        _ = depth
-            .addStopColor(0.00, Color.rgba(0.0, 0.0, 0.0, 0.012))
-            .addStopColor(0.50, Color.rgba(0.0, 0.0, 0.0, 0.022))
-            .addStopColor(1.00, Color.rgba(0.0, 0.0, 0.0, 0.026));
-        strokePillGradient(ctx, 0.8, 0.8, w - 1.6, h - 1.6, 2.2, &depth);
+        // 3. Subtle optical transmission gradient (clear upper-center, gentle
+        //    luminous warmth across the lower interior matching native Light Glass).
+        var trans = ui.LinearGradient.init(0, 0, 0, h);
+        _ = trans
+            .addStopColor(0.00, Color.rgba(1.0, 1.0, 1.0, 0.22))
+            .addStopColor(0.28, Color.rgba(1.0, 1.0, 1.0, 0.00))
+            .addStopColor(0.55, Color.rgba(1.0, 1.0, 1.0, 0.18))
+            .addStopColor(0.82, Color.rgba(1.0, 1.0, 1.0, 0.36))
+            .addStopColor(1.00, Color.rgba(1.0, 1.0, 1.0, 0.45));
+        fillPillLinear(ctx, w, h, &trans);
 
-        // Crisp subtle white inner catchlight.
-        var fresnel = ui.LinearGradient.init(w * 0.15, 0, w * 0.85, h);
-        _ = fresnel
-            .addStopColor(0.00, Color.rgba(1.0, 1.0, 1.0, 0.88))
-            .addStopColor(0.40, Color.rgba(1.0, 1.0, 1.0, 0.25))
-            .addStopColor(0.70, Color.rgba(1.0, 1.0, 1.0, 0.20))
-            .addStopColor(1.00, Color.rgba(1.0, 1.0, 1.0, 0.62));
-        strokePillGradient(ctx, 0.5, 0.5, w - 1.0, h - 1.0, 1.0, &fresnel);
+        // 4. Luminous pure-white inner optical meniscus along top & bottom walls (6pt falloff).
+        emitDirectionalBand(
+            ctx,
+            w,
+            h,
+            &.{ 0.0, -1.5, -3.5, -6.5 },
+            &.{ 1.0, 0.72, 0.30, 0.0 },
+            meniscusAngleLight,
+            Color.rgba(1.0, 1.0, 1.0, 0.0),
+            Color.rgba(1.0, 1.0, 1.0, 0.85),
+        );
 
-        // Ultra-fine delicate outer glass rim (light top, soft silver sides/bottom).
-        var rim = ui.LinearGradient.init(0, 0, 0, h);
-        _ = rim
-            .addStopColor(0.00, Color.rgba(0.0, 0.0, 0.0, 0.035))
-            .addStopColor(0.50, Color.rgba(0.0, 0.0, 0.0, 0.075))
-            .addStopColor(1.00, Color.rgba(0.0, 0.0, 0.0, 0.085));
-        strokePillGradient(ctx, 0, 0, w, h, 0.75, &rim);
+        // 5. Razor-sharp pure-white directional Fresnel catchlight rim (0..1.7pt inward).
+        emitDirectionalBand(
+            ctx,
+            w,
+            h,
+            &.{ 0.0, -0.85, -1.75 },
+            &.{ 1.0, 0.96, 0.0 },
+            fresnelAngle,
+            Color.rgba(1.0, 1.0, 1.0, 0.0),
+            Color.rgba(1.0, 1.0, 1.0, 1.0),
+        );
     }
 }
 
-fn pillPoint(i: usize, cx_l: f32, cx_r: f32, cy: f32, rad: f32) [2]f32 {
-    const half_pi = std.math.pi * 0.5;
-    if (i <= arc_steps) {
-        const t = @as(f32, @floatFromInt(i)) / @as(f32, @floatFromInt(arc_steps));
-        const a = -half_pi + std.math.pi * t;
-        return .{ cx_r + @cos(a) * rad, cy + @sin(a) * rad };
-    } else {
-        const j = i - (arc_steps + 1);
-        const t = @as(f32, @floatFromInt(j)) / @as(f32, @floatFromInt(arc_steps));
-        const a = half_pi + std.math.pi * t;
-        return .{ cx_l + @cos(a) * rad, cy + @sin(a) * rad };
-    }
-}
-
-noinline fn fillPillGradient(
+/// Emits a multi-ring concentric capsule band whose per-vertex intensity
+/// `u = ring_weights[k] * angleFn(nx, ny)` is smoothly interpolated across GPU
+/// triangles and mapped linearly from `zero_color` (u=0) to `peak_color` (u=1).
+noinline fn emitDirectionalBand(
     ctx: *ui.DrawContext,
-    x: f32,
-    y: f32,
+    w: f32,
+    h: f32,
+    comptime drs: []const f32,
+    comptime weights: []const f32,
+    comptime angleFn: fn (f32, f32) f32,
+    zero_color: Color,
+    peak_color: Color,
+) void {
+    comptime std.debug.assert(drs.len == weights.len and drs.len >= 2);
+    comptime std.debug.assert(drs.len * ring_points <= 512);
+    comptime std.debug.assert((drs.len - 1) * ring_points * 6 <= 1530);
+
+    const r = @min(w, h) * 0.5;
+    const cx_l = r;
+    const cx_r = w - r;
+    const cy = h * 0.5;
+
+    var mesh = PathMesh.init();
+    mesh.bounds = gooey.scene.Bounds.init(-1, -1, w + 2, h + 2);
+
+    inline for (drs, weights) |dr, weight| {
+        const rad = @max(@as(f32, 0.0), r + dr);
+        for (0..ring_points) |i| {
+            const s = capsuleSample(i, cx_l, cx_r);
+            const u = std.math.clamp(weight * angleFn(s.nx, s.ny), 0.0, 1.0);
+            mesh.vertices.appendAssumeCapacity(.{
+                .x = s.cx + s.nx * rad,
+                .y = cy + s.ny * rad,
+                .u = u,
+                .v = 0.0,
+            });
+        }
+    }
+
+    const rp: u32 = @intCast(ring_points);
+    inline for (0..drs.len - 1) |k| {
+        const base0: u32 = @intCast(k * ring_points);
+        const base1: u32 = base0 + rp;
+        for (0..ring_points) |i| {
+            const curr: u32 = @intCast(i);
+            const next: u32 = @intCast((i + 1) % ring_points);
+            mesh.indices.appendAssumeCapacity(base0 + curr);
+            mesh.indices.appendAssumeCapacity(base0 + next);
+            mesh.indices.appendAssumeCapacity(base1 + next);
+            mesh.indices.appendAssumeCapacity(base0 + curr);
+            mesh.indices.appendAssumeCapacity(base1 + next);
+            mesh.indices.appendAssumeCapacity(base1 + curr);
+        }
+    }
+
+    var grad = ui.LinearGradient.init(0, 0, 1, 0);
+    _ = grad.addStopColor(0.0, zero_color).addStopColor(1.0, peak_color);
+    emitUvGradient(ctx, &mesh, &grad);
+}
+
+noinline fn fillPillLinear(
+    ctx: *ui.DrawContext,
     w: f32,
     h: f32,
     grad: *const ui.LinearGradient,
 ) void {
-    if (w <= 0 or h <= 0) return;
     const r = @min(w, h) * 0.5;
-    const cx_l = x + r;
-    const cx_r = x + w - r;
-    const cy = y + h * 0.5;
+    const cx_l = r;
+    const cx_r = w - r;
+    const cy = h * 0.5;
 
     var mesh = PathMesh.init();
-    mesh.bounds = gooey.scene.Bounds.init(x, y, w, h);
+    mesh.bounds = gooey.scene.Bounds.init(0, 0, w, h);
 
-    // Center vertex of convex triangle fan.
-    mesh.vertices.appendAssumeCapacity(.{ .x = x + w * 0.5, .y = cy, .u = 0.5, .v = 0.5 });
+    mesh.vertices.appendAssumeCapacity(.{ .x = w * 0.5, .y = cy, .u = 0.5, .v = 0.5 });
     for (0..ring_points) |i| {
-        const pt = pillPoint(i, cx_l, cx_r, cy, r);
+        const s = capsuleSample(i, cx_l, cx_r);
+        const px = s.cx + s.nx * r;
+        const py = cy + s.ny * r;
         mesh.vertices.appendAssumeCapacity(.{
-            .x = pt[0],
-            .y = pt[1],
-            .u = (pt[0] - x) / w,
-            .v = (pt[1] - y) / h,
+            .x = px,
+            .y = py,
+            .u = px / w,
+            .v = py / h,
         });
     }
     for (0..ring_points) |i| {
@@ -229,81 +373,32 @@ noinline fn fillPillGradient(
         mesh.indices.appendAssumeCapacity(next);
     }
 
-    emitMeshGradient(ctx, &mesh, grad);
+    const start_u = grad.start_x / w;
+    const start_v = grad.start_y / h;
+    const end_u = grad.end_x / w;
+    const end_v = grad.end_y / h;
+    emitMesh(ctx, &mesh, grad, start_u, start_v, end_u, end_v);
 }
 
-noinline fn strokePillGradient(
-    ctx: *ui.DrawContext,
-    x: f32,
-    y: f32,
-    w: f32,
-    h: f32,
-    thickness: f32,
-    grad: *const ui.LinearGradient,
-) void {
-    if (w <= 0 or h <= 0 or thickness <= 0) return;
-    const r_out = @min(w, h) * 0.5;
-    const r_in = @max(0, r_out - thickness);
-    const cx_l = x + r_out;
-    const cx_r = x + w - r_out;
-    const cy = y + h * 0.5;
-
-    var mesh = PathMesh.init();
-    mesh.bounds = gooey.scene.Bounds.init(x, y, w, h);
-
-    // Outer contour: 0 .. ring_points-1
-    for (0..ring_points) |i| {
-        const pt = pillPoint(i, cx_l, cx_r, cy, r_out);
-        mesh.vertices.appendAssumeCapacity(.{
-            .x = pt[0],
-            .y = pt[1],
-            .u = (pt[0] - x) / w,
-            .v = (pt[1] - y) / h,
-        });
-    }
-    // Concentric inner contour: ring_points .. 2*ring_points-1
-    for (0..ring_points) |i| {
-        const pt = pillPoint(i, cx_l, cx_r, cy, r_in);
-        mesh.vertices.appendAssumeCapacity(.{
-            .x = pt[0],
-            .y = pt[1],
-            .u = (pt[0] - x) / w,
-            .v = (pt[1] - y) / h,
-        });
-    }
-
-    const base: u32 = @intCast(ring_points);
-    for (0..ring_points) |i| {
-        const out0: u32 = @intCast(i);
-        const out1: u32 = @intCast((i + 1) % ring_points);
-        const in0: u32 = base + out0;
-        const in1: u32 = base + out1;
-        mesh.indices.appendAssumeCapacity(out0);
-        mesh.indices.appendAssumeCapacity(out1);
-        mesh.indices.appendAssumeCapacity(in1);
-        mesh.indices.appendAssumeCapacity(out0);
-        mesh.indices.appendAssumeCapacity(in1);
-        mesh.indices.appendAssumeCapacity(in0);
-    }
-
-    emitMeshGradient(ctx, &mesh, grad);
-}
-
-fn emitMeshGradient(
+fn emitUvGradient(
     ctx: *ui.DrawContext,
     mesh: *const PathMesh,
     grad: *const ui.LinearGradient,
 ) void {
+    // Map `in.uv.x` directly onto gradient parameter `t in [0, 1]`.
+    emitMesh(ctx, mesh, grad, 0.0, 0.0, 1.0, 0.0);
+}
+
+fn emitMesh(
+    ctx: *ui.DrawContext,
+    mesh: *const PathMesh,
+    grad: *const ui.LinearGradient,
+    start_u: f32,
+    start_v: f32,
+    end_u: f32,
+    end_v: f32,
+) void {
     const mesh_ref = ctx.scene.mesh_pool.allocateFrame(mesh.*) catch return;
-    const b = mesh.bounds;
-    const bw = if (b.size.width > 0) b.size.width else 1;
-    const bh = if (b.size.height > 0) b.size.height else 1;
-
-    const start_u = (grad.start_x - b.origin.x) / bw;
-    const start_v = (grad.start_y - b.origin.y) / bh;
-    const end_u = (grad.end_x - b.origin.x) / bw;
-    const end_v = (grad.end_y - b.origin.y) / bh;
-
     var instance = PathInstance.initWithBufferRanges(
         mesh_ref,
         ctx.bounds.origin.x,
@@ -321,4 +416,32 @@ fn emitMeshGradient(
     } else {
         ctx.scene.insertPathWithLinearGradient(instance, grad.*) catch {};
     }
+}
+
+test "liquid glass directional Fresnel and outer rim optics" {
+    const inv_sqrt2: f32 = std.math.sqrt1_2;
+
+    // Specular rim peaks at top and bottom walls and vanishes at left/right equators.
+    try std.testing.expectApproxEqAbs(@as(f32, 1.0), fresnelAngle(0, -1), 1e-4);
+    try std.testing.expectApproxEqAbs(@as(f32, 1.0), fresnelAngle(0, 1), 1e-4);
+    try std.testing.expectApproxEqAbs(@as(f32, 0.0), fresnelAngle(-1, 0), 1e-4);
+    try std.testing.expectApproxEqAbs(@as(f32, 0.0), fresnelAngle(1, 0), 1e-4);
+
+    // Top-left (-135°) and bottom-right (+45°) carry subtle diagonal sheen above TR/BL.
+    const tl = fresnelAngle(-inv_sqrt2, -inv_sqrt2);
+    const br = fresnelAngle(inv_sqrt2, inv_sqrt2);
+    const tr = fresnelAngle(inv_sqrt2, -inv_sqrt2);
+    const bl = fresnelAngle(-inv_sqrt2, inv_sqrt2);
+    try std.testing.expectApproxEqAbs(tl, br, 1e-4);
+    try std.testing.expectApproxEqAbs(tr, bl, 1e-4);
+    try std.testing.expect(tl > tr and tr > 0.1 and tl < 0.5);
+
+    // Dark outer contour concentrates on side caps and fades cleanly to 0 at top/bottom.
+    try std.testing.expectApproxEqAbs(@as(f32, 0.0), outerRimAngleDark(0, -1), 1e-4);
+    try std.testing.expectApproxEqAbs(@as(f32, 1.0), outerRimAngleDark(-1, 0), 1e-4);
+
+    // Light outer hairline is crispest on side caps and softest on top/bottom.
+    try std.testing.expect(outerRimAngleLight(-1, 0) > outerRimAngleLight(0, -1));
+    try std.testing.expectApproxEqAbs(@as(f32, 1.0), outerRimAngleLight(-1, 0), 1e-4);
+    try std.testing.expect(outerRimAngleLight(0, -1) > 0.25 and outerRimAngleLight(0, -1) < 0.45);
 }
