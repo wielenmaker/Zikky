@@ -253,3 +253,14 @@ macOS uses `NSCursor.resizeUpDownCursor`, Linux the `ns_resize` cursor shape.
 
 Files: `src/platform/interface.zig`, `src/platform/macos/window.zig`,
 `src/platform/linux/platform.zig`.
+
+## 17. Pointer capture, floating wrapped text, and `pointer_events = .none` subtrees
+
+- `Window.key_capture` also receives `.mouse_moved` and `.mouse_exited`, so app overlays can
+  track hover targets and dismiss hover cards when the pointer leaves the window.
+- `computeFloatingSizesWithText` returns whether any descendant wrapped and resized, propagating
+  `needs_resize` up to the floating container so multi-line text inside hover cards grows the card.
+- `DispatchTree.hitTest` skips `pointer_events_none` subtrees instead of only the container node,
+  so non-blocking floating overlays (like a diagnostics canvas or pill) never intercept clicks.
+
+Files: `src/runtime/input.zig`*, `src/layout/position_pass.zig`, `src/context/dispatch.zig`*.

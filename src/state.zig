@@ -10,6 +10,8 @@ const picker = @import("overlays/picker.zig");
 const find = @import("editor/find.zig");
 const palette = @import("overlays/palette.zig");
 const autocomplete = @import("overlays/autocomplete.zig");
+const problems = @import("overlays/problems.zig");
+const lsp_ui = @import("overlays/lsp_ui.zig");
 const terminal = @import("terminal/terminal.zig");
 const lsp = @import("lsp/lsp.zig");
 const Settings = @import("settings/settings.zig").Settings;
@@ -46,6 +48,10 @@ pub const AppState = struct {
     find: find.Find = .{},
     /// LSP autocomplete popover (auto-triggered on typing / trigger chars or Ctrl+Space).
     autocomplete: autocomplete.Autocomplete = .{},
+    /// Active-file LSP diagnostics popover (opened by clicking the footer error/warning count).
+    problems: problems.Problems = .{},
+    /// Interactive LSP popovers (hover, definitions/references, code actions, inline rename).
+    lsp_ui: lsp_ui.LspUi = .{},
     /// Hidden with ⌘\ or the panel buttons; the editor then fills the window.
     sidebar_open: bool = true,
     /// Editor line height at the default size, read at start; the tree's

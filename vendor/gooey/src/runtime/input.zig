@@ -109,7 +109,7 @@ pub fn handleInputCx(
     if (window.key_capture) |capture| switch (event) {
         // Mouse presses, drags and wheels too, so the app can claim a region
         // it draws itself (a terminal, a split's divider).
-        .key_down, .text_input, .scroll, .mouse_down, .mouse_dragged, .mouse_up => if (capture(window, event)) {
+        .key_down, .text_input, .scroll, .mouse_down, .mouse_dragged, .mouse_up, .mouse_moved, .mouse_exited => if (capture(window, event)) {
             syncCodeEditorBoundVariablesCx(cx);
             cx.notify();
             return true;

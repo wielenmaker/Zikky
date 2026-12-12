@@ -5,6 +5,7 @@
 const std = @import("std");
 const lsp = @import("lsp.zig");
 const protocol = @import("protocol.zig");
+const features = @import("features.zig");
 
 const c = std.c;
 
@@ -467,6 +468,235 @@ test "StdioTransport round-trips framed LSP initialize and publishDiagnostics ov
     }
     try std.testing.expectEqual(@as(u32, 1), st.activeDiagnostics().errors);
     try std.testing.expectEqualStrings("cannot find symbol", st.activeDiagnosticAtLine(1).?.message());
+
+    st.stop();
+    try std.testing.expectEqual(lsp.ServerStatus.off, st.status);
+}
+
+test "StdioTransport round-trips hover, completion, definition, references, formatting, rename, and codeAction" {
+    const a = std.testing.allocator;
+    const io = std.testing.io;
+
+    const script =
+        \\import sys, json
+        \\def read_msg():
+        \\    length = 0
+        \\    while True:
+        \\        line = sys.stdin.buffer.readline()
+        \\        if not line: return None
+        \\        if line in (b'\r\n', b'\n'): break
+        \\        if line.lower().startswith(b'content-length:'):
+        \\            length = int(line.split(b':', 1)[1].strip())
+        \\    return json.loads(sys.stdin.buffer.read(length).decode('utf-8'))
+        \\def send_msg(obj):
+        \\    body = json.dumps(obj).encode('utf-8')
+        \\    sys.stdout.buffer.write(f'Content-Length: {len(body)}\r\n\r\n'.encode('ascii') + body)
+        \\    sys.stdout.buffer.flush()
+        \\while True:
+        \\    m = read_msg()
+        \\    if m is None: break
+        \\    method = m.get('method')
+        \\    rid = m.get('id')
+        \\    if method == 'initialize':
+        \\        send_msg({'jsonrpc':'2.0','id':rid,'result':{'capabilities':{
+        \\            'textDocumentSync':1,'hoverProvider':True,
+        \\            'completionProvider':{'triggerCharacters':['.']},
+        \\            'definitionProvider':True,'referencesProvider':True,
+        \\            'documentFormattingProvider':True,'renameProvider':True,'codeActionProvider':True
+        \\        }}})
+        \\    elif method == 'textDocument/hover':
+        \\        send_msg({'jsonrpc':'2.0','id':rid,'result':{'contents':{'kind':'markdown','value':'```java\nint count\n```\nItem counter.'}}})
+        \\    elif method == 'textDocument/completion':
+        \\        send_msg({'jsonrpc':'2.0','id':rid,'result':{'isIncomplete':False,'items':[{'label':'count','kind':6,'detail':'int'}]}})
+        \\    elif method == 'textDocument/definition':
+        \\        send_msg({'jsonrpc':'2.0','id':rid,'result':{'uri':'file:///tmp/Main.java','range':{'start':{'line':0,'character':13},'end':{'line':0,'character':18}}}})
+        \\    elif method == 'textDocument/references':
+        \\        send_msg({'jsonrpc':'2.0','id':rid,'result':[
+        \\            {'uri':'file:///tmp/Main.java','range':{'start':{'line':0,'character':13},'end':{'line':0,'character':18}}},
+        \\            {'uri':'file:///tmp/Main.java','range':{'start':{'line':1,'character':7},'end':{'line':1,'character':12}}}
+        \\        ]})
+        \\    elif method == 'textDocument/formatting':
+        \\        send_msg({'jsonrpc':'2.0','id':rid,'result':[{'range':{'start':{'line':0,'character':0},'end':{'line':0,'character':5}},'newText':'class'}]})
+        \\    elif method == 'textDocument/rename':
+        \\        send_msg({'jsonrpc':'2.0','id':rid,'result':{'changes':{'file:///tmp/Main.java':[{'range':{'start':{'line':0,'character':13},'end':{'line':0,'character':18}},'newText':'total'}]}}})
+        \\    elif method == 'textDocument/codeAction':
+        \\        send_msg({'jsonrpc':'2.0','id':rid,'result':[{'title':'Rename to total','kind':'quickfix','edit':{'changes':{'file:///tmp/Main.java':[{'range':{'start':{'line':0,'character':13},'end':{'line':0,'character':18}},'newText':'total'}]}}}]})
+        \\    elif method == 'shutdown':
+        \\        send_msg({'jsonrpc':'2.0','id':rid,'result':None})
+        \\    elif method == 'exit':
+        \\        break
+    ;
+
+    var tr = StdioTransport.init(a, io, null);
+    defer tr.deinit();
+
+    var st = lsp.LspState{};
+    st.attachTransport(tr.transport());
+    st.syncActiveFile("Main.java", "/tmp/Main.java");
+
+    const mock_spec = lsp.ServerSpec{ .name = "mock-full-lsp", .command = &.{ "python3", "-u", "-c", script } };
+    try tr.transport().start(tr.transport().ctx, mock_spec, "/tmp");
+    st.status = .starting;
+    st.server_name = mock_spec.name;
+    const init_req = try protocol.encodeInitialize(a, 1, "file:///tmp");
+    defer a.free(init_req);
+    try tr.transport().send(tr.transport().ctx, init_req);
+
+    var wait: usize = 0;
+    while (wait < 200 and st.status != .ready) : (wait += 1) {
+        const msgs = tr.drainMessages(a);
+        defer tr.freeMessages(a, msgs);
+        for (msgs) |m| st.handleMessage(a, m);
+        if (st.status != .ready) _ = usleep(10_000);
+    }
+    try std.testing.expectEqual(lsp.ServerStatus.ready, st.status);
+    try std.testing.expect(st.capabilities.hover and st.capabilities.completion and st.capabilities.definition and st.capabilities.references and st.capabilities.formatting and st.capabilities.rename and st.capabilities.code_action);
+    try std.testing.expect(st.capabilities.isCompletionTrigger('.'));
+
+    const uri = "file:///tmp/Main.java";
+    const pos = protocol.Position{ .line = 0, .character = 14 };
+    const reqs = [_][]u8{
+        try features.encodeHover(a, 2, uri, pos),
+        try features.encodeCompletionContext(a, 3, uri, pos, .invoked, null),
+        try features.encodeDefinition(a, 4, uri, pos),
+        try features.encodeReferences(a, 5, uri, pos, true),
+        try features.encodeFormatting(a, 6, uri, 4, true),
+        try features.encodeRename(a, 7, uri, pos, "total"),
+        try features.encodeCodeAction(a, 8, uri, .{ .start = pos, .end = pos }, null),
+    };
+    defer for (reqs) |r| a.free(r);
+    for (reqs) |r| try std.testing.expect(st.sendRaw(r));
+
+    var got_mask: u8 = 0;
+    wait = 0;
+    while (wait < 200 and got_mask != 0b1111111) : (wait += 1) {
+        const msgs = tr.drainMessages(a);
+        defer tr.freeMessages(a, msgs);
+        for (msgs) |m| {
+            const rid = (protocol.parseResponseId(a, m) catch null) orelse continue;
+            switch (rid) {
+                2 => {
+                    var h = features.HoverInfo{};
+                    try std.testing.expect(try features.parseHoverInto(a, m, &h));
+                    try std.testing.expectEqualStrings("int count\nItem counter.", h.text());
+                    got_mask |= 1 << 0;
+                },
+                3 => {
+                    var cl = features.CompletionList{};
+                    try features.parseCompletionFilteredInto(a, m, "cou", &cl);
+                    try std.testing.expectEqual(@as(usize, 1), cl.count);
+                    try std.testing.expectEqualStrings("count", cl.items[0].displayName());
+                    got_mask |= 1 << 1;
+                },
+                4 => {
+                    var locs = features.LocationList{};
+                    try features.parseLocationsInto(a, m, &locs);
+                    try std.testing.expectEqual(@as(usize, 1), locs.count);
+                    got_mask |= 1 << 2;
+                },
+                5 => {
+                    var locs = features.LocationList{};
+                    try features.parseLocationsInto(a, m, &locs);
+                    try std.testing.expectEqual(@as(usize, 2), locs.count);
+                    got_mask |= 1 << 3;
+                },
+                6 => {
+                    const edits = try features.parseTextEditsResult(a, m);
+                    defer features.freeTextEdits(a, edits);
+                    try std.testing.expectEqual(@as(usize, 1), edits.len);
+                    got_mask |= 1 << 4;
+                },
+                7 => {
+                    var we = (try features.parseWorkspaceEditResult(a, m)).?;
+                    defer we.deinit(a);
+                    try std.testing.expectEqual(@as(usize, 1), we.files.len);
+                    got_mask |= 1 << 5;
+                },
+                8 => {
+                    const acts = try features.parseCodeActionsResult(a, m);
+                    defer features.freeCodeActions(a, acts);
+                    try std.testing.expectEqual(@as(usize, 1), acts.len);
+                    try std.testing.expectEqualStrings("Rename to total", acts[0].title);
+                    got_mask |= 1 << 6;
+                },
+                else => {},
+            }
+        }
+        if (got_mask != 0b1111111) _ = usleep(10_000);
+    }
+    try std.testing.expectEqual(@as(u8, 0b1111111), got_mask);
+    st.stop();
+    try std.testing.expectEqual(lsp.ServerStatus.off, st.status);
+}
+
+test "StdioTransport talks cleanly to real clangd when installed" {
+    if (!StdioTransport.commandExists("clangd")) return;
+    const a = std.testing.allocator;
+    const io = std.testing.io;
+
+    var tr = StdioTransport.init(a, io, null);
+    defer tr.deinit();
+
+    var st = lsp.LspState{};
+    st.attachTransport(tr.transport());
+    st.syncActiveFile("sample.c", "/tmp/zikky_clangd_test.c");
+    st.startServer(a, "/tmp");
+
+    var wait: usize = 0;
+    while (wait < 400 and st.status != .ready) : (wait += 1) {
+        const msgs = tr.drainMessages(a);
+        defer tr.freeMessages(a, msgs);
+        for (msgs) |m| st.handleMessage(a, m);
+        if (st.status != .ready) _ = usleep(10_000);
+    }
+    try std.testing.expectEqual(lsp.ServerStatus.ready, st.status);
+    try std.testing.expect(st.capabilities.hover);
+    try std.testing.expect(st.capabilities.completion);
+    try std.testing.expect(st.capabilities.definition);
+
+    const src = "int add_nums(int a, int b) { return a + b; }\nint main(void) { return add_nums(1, 2); }\n";
+    st.didOpen(a, "/tmp/zikky_clangd_test.c", "c", 1, src);
+
+    const hover_id = st.nextRequestId();
+    const def_id = st.nextRequestId();
+    const hover_req = try features.encodeHover(a, hover_id, "file:///tmp/zikky_clangd_test.c", .{ .line = 1, .character = 26 });
+    defer a.free(hover_req);
+    const def_req = try features.encodeDefinition(a, def_id, "file:///tmp/zikky_clangd_test.c", .{ .line = 1, .character = 26 });
+    defer a.free(def_req);
+    try std.testing.expect(st.sendRaw(hover_req));
+    try std.testing.expect(st.sendRaw(def_req));
+
+    var got_hover = false;
+    var got_def = false;
+    wait = 0;
+    while (wait < 400 and (!got_hover or !got_def)) : (wait += 1) {
+        const msgs = tr.drainMessages(a);
+        defer tr.freeMessages(a, msgs);
+        for (msgs) |m| {
+            if (protocol.parseResponseId(a, m) catch null) |rid| {
+                if (rid == hover_id) {
+                    var h = features.HoverInfo{};
+                    if (try features.parseHoverInto(a, m, &h)) {
+                        try std.testing.expect(std.mem.indexOf(u8, h.text(), "add_nums") != null);
+                        got_hover = true;
+                    }
+                    continue;
+                }
+                if (rid == def_id) {
+                    var locs = features.LocationList{};
+                    try features.parseLocationsInto(a, m, &locs);
+                    try std.testing.expect(locs.count >= 1);
+                    try std.testing.expectEqual(@as(u32, 0), locs.items[0].range.start.line);
+                    got_def = true;
+                    continue;
+                }
+            }
+            st.handleMessage(a, m);
+        }
+        if (!got_hover or !got_def) _ = usleep(10_000);
+    }
+    try std.testing.expect(got_hover);
+    try std.testing.expect(got_def);
 
     st.stop();
     try std.testing.expectEqual(lsp.ServerStatus.off, st.status);

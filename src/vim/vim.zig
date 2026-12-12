@@ -8,6 +8,7 @@ const m = @import("vim_motion.zig");
 const AppState = @import("../state.zig").AppState;
 const find = @import("../editor/find.zig");
 const indent = @import("../editor/indent.zig");
+const lsp_ui = @import("../overlays/lsp_ui.zig");
 
 const TextAreaState = gooey.widgets.TextAreaState;
 const KeyCode = gooey.input.KeyCode;
@@ -94,6 +95,30 @@ pub fn capture(w: *gooey.Window, event: gooey.input.InputEvent) bool {
         vim.count = 0;
         find.openVim(s, w, c[0] == '?');
         return true;
+    };
+    // LSP normal-mode bindings: `K` (hover), `gd` (definition), `gr` (references), `]d` / `[d` (diagnostics).
+    if (vim.mode == .normal and vim.op == null) if (k.characters) |c| if (c.len == 1) {
+        if (vim.pending == null and vim.count == 0 and c[0] == 'K') {
+            lsp_ui.showHoverCommand(s, w);
+            return true;
+        }
+        if (vim.pending == 'g' and (c[0] == 'd' or c[0] == 'r')) {
+            vim.pending = null;
+            vim.count = 0;
+            if (c[0] == 'd') lsp_ui.gotoDefinitionCommand(s, w) else lsp_ui.findReferencesCommand(s, w);
+            return true;
+        }
+        if (vim.pending == null and (c[0] == ']' or c[0] == '[')) {
+            vim.pending = c[0];
+            return true;
+        }
+        if ((vim.pending == ']' or vim.pending == '[') and c[0] == 'd') {
+            const forward = vim.pending == ']';
+            vim.pending = null;
+            vim.count = 0;
+            lsp_ui.stepDiagnostic(s, w, if (forward) 1 else -1);
+            return true;
+        }
     };
     vim.char(ta, switch (k.key) {
         .left, .delete => 'h',
@@ -279,6 +304,7 @@ const Vim = struct {
                 'j', 'k' => .{ .pos = self.rows(ta, i, if (c == 'j') @intCast(n) else -@as(isize, @intCast(n))) },
                 else => return,
             },
+            '[', ']' => return,
             'r' => return replace(ta, i, c),
             'i', 'a' => {
                 const r = m.object(t, i, c, first == 'a') orelse return;

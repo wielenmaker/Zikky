@@ -36,23 +36,42 @@ var running_server: []const u8 = "";
 var running_root_buf: [std.fs.max_path_bytes]u8 = undefined;
 var running_root_len: usize = 0;
 var unavailable_server: []const u8 = "";
+var user_disabled: bool = false;
 var manual_stop: bool = false;
 var docs: [tabs.max]OpenDoc = undefined;
 var doc_count: usize = 0;
 
-var pending_completion_id: ?u64 = null;
-var ready_completion_id: u64 = 0;
-var ready_completion_json: ?[]u8 = null;
+pub const RequestKind = enum(u8) {
+    completion,
+    hover,
+    definition,
+    references,
+    formatting,
+    rename,
+    code_action,
+};
 
-pub const CompletionPayload = struct {
+const kind_count = std.enums.values(RequestKind).len;
+
+const FeatureSlot = struct {
+    pending_id: ?u64 = null,
+    ready_id: u64 = 0,
+    ready_json: ?[]u8 = null,
+};
+
+var slots: [kind_count]FeatureSlot = @splat(.{});
+
+pub const ResponsePayload = struct {
     request_id: u64,
     json: []u8,
 
-    pub fn deinit(self: *CompletionPayload) void {
+    pub fn deinit(self: *ResponsePayload) void {
         alloc.free(self.json);
         self.json = &.{};
     }
 };
+
+pub const CompletionPayload = ResponsePayload;
 
 fn runningRoot() []const u8 {
     return running_root_buf[0..running_root_len];
@@ -86,18 +105,9 @@ pub fn sync(s: *AppState, g: *gooey.Window) void {
     const msgs = tr.drainMessages(alloc);
     defer tr.freeMessages(alloc, msgs);
     for (msgs) |m| {
-        if (pending_completion_id) |want_id| {
-            if (protocol.parseResponseId(alloc, m) catch null) |resp_id| {
-                if (resp_id == want_id) {
-                    pending_completion_id = null;
-                    if (ready_completion_json) |old| alloc.free(old);
-                    ready_completion_json = alloc.dupe(u8, m) catch null;
-                    ready_completion_id = resp_id;
-                    continue;
-                }
-            }
+        if (!routeFeatureResponse(m)) {
+            s.lsp.handleMessage(alloc, m);
         }
-        s.lsp.handleMessage(alloc, m);
     }
 
     // 2. Detect unexpected child exit so status never hangs in `.starting`/`.ready`.
@@ -107,9 +117,9 @@ pub fn sync(s: *AppState, g: *gooey.Window) void {
         manual_stop = true;
     }
 
-    // 3. Auto-start (or switch) the server for the active real file when installed.
+    // 3. Auto-start (or switch) the server for the active real file when enabled and installed.
     const active_path = s.lsp.activePath();
-    if (active_path.len > 0) {
+    if (!user_disabled and active_path.len > 0) {
         if (lsp.serverForLanguage(s.lsp.language_id)) |spec| {
             const root = workspaceRoot(s, active_path);
             const server_changed = !std.mem.eql(u8, running_server, spec.name) or !std.mem.eql(u8, runningRoot(), root);
@@ -150,19 +160,39 @@ pub fn didSave(s: *AppState, path: []const u8, text: []const u8) void {
     s.lsp.didSave(alloc, canon, text);
 }
 
-/// Flushes any pending `didOpen`/`didChange` for `path`, then sends a framed
-/// `textDocument/completion` request at `pos`. Returns the JSON-RPC request ID,
-/// or `null` if no ready server supports completion for `path`.
-pub fn requestCompletion(
+/// Routes an incoming JSON-RPC response to any matching pending feature slot.
+fn routeFeatureResponse(m: []const u8) bool {
+    var any_pending = false;
+    for (slots) |slot| if (slot.pending_id != null) {
+        any_pending = true;
+        break;
+    };
+    if (!any_pending) return false;
+    const resp_id = (protocol.parseResponseId(alloc, m) catch null) orelse return false;
+    for (&slots) |*slot| {
+        if (slot.pending_id) |want_id| {
+            if (resp_id == want_id) {
+                slot.pending_id = null;
+                if (slot.ready_json) |old| alloc.free(old);
+                slot.ready_json = alloc.dupe(u8, m) catch null;
+                slot.ready_id = resp_id;
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+/// Verifies server readiness & ownership for `path`, flushes any pending
+/// `didOpen`/`didChange`, and encodes its `file://` URI into `uri_buf`.
+fn prepareDocumentUri(
     s: *AppState,
     path: []const u8,
     text: []const u8,
     revision: u64,
-    pos: protocol.Position,
-    trigger_kind: features.TriggerKind,
-    trigger_char: ?u8,
-) ?u64 {
-    if (s.lsp.status != .ready or !s.lsp.capabilities.completion or running_server.len == 0 or path.len == 0) return null;
+    uri_buf: []u8,
+) ?[]const u8 {
+    if (s.lsp.status != .ready or running_server.len == 0 or path.len == 0) return null;
     const lang = lsp.languageForFile(path);
     const spec = lang.server orelse return null;
     if (!std.mem.eql(u8, spec.name, running_server)) return null;
@@ -171,7 +201,6 @@ pub fn requestCompletion(
     const canon = lsp.normalizePath(&canon_buf, path);
     if (canon.len == 0) return null;
 
-    // Ensure the server sees the exact latest document text before completing.
     if (findDoc(canon)) |doc| {
         if (revision != doc.revision) {
             doc.version += 1;
@@ -187,44 +216,156 @@ pub fn requestCompletion(
         s.lsp.didOpen(alloc, canon, lang.id, doc.version, text);
     }
 
-    var uri_buf: [std.fs.max_path_bytes + 16]u8 = undefined;
-    const uri = protocol.fileUri(&uri_buf, canon) orelse return null;
-    const id = s.lsp.nextRequestId();
-    const msg = features.encodeCompletionContext(alloc, id, uri, pos, trigger_kind, trigger_char) catch return null;
-    defer alloc.free(msg);
-    if (!s.lsp.sendRaw(msg)) return null;
+    return protocol.fileUri(uri_buf, canon);
+}
 
-    pending_completion_id = id;
+fn sendFeatureRequest(s: *AppState, kind: RequestKind, id: u64, framed: []const u8) ?u64 {
+    if (!s.lsp.sendRaw(framed)) return null;
+    slots[@intFromEnum(kind)].pending_id = id;
     return id;
 }
 
-/// Drops any in-flight or unread completion response.
-pub fn cancelCompletion() void {
-    pending_completion_id = null;
-    if (ready_completion_json) |old| {
-        alloc.free(old);
-        ready_completion_json = null;
-    }
-    ready_completion_id = 0;
+/// Flushes any pending `didOpen`/`didChange` for `path`, then sends a framed
+/// `textDocument/completion` request at `pos`.
+pub fn requestCompletion(
+    s: *AppState,
+    path: []const u8,
+    text: []const u8,
+    revision: u64,
+    pos: protocol.Position,
+    trigger_kind: features.TriggerKind,
+    trigger_char: ?u8,
+) ?u64 {
+    if (!s.lsp.capabilities.completion) return null;
+    var uri_buf: [std.fs.max_path_bytes + 16]u8 = undefined;
+    const uri = prepareDocumentUri(s, path, text, revision, &uri_buf) orelse return null;
+    const id = s.lsp.nextRequestId();
+    const msg = features.encodeCompletionContext(alloc, id, uri, pos, trigger_kind, trigger_char) catch return null;
+    defer alloc.free(msg);
+    return sendFeatureRequest(s, .completion, id, msg);
 }
 
-/// Takes the latest completed JSON-RPC response payload, if any. Caller owns `json`.
-pub fn takeCompletionResponse() ?CompletionPayload {
-    const json = ready_completion_json orelse return null;
-    const id = ready_completion_id;
-    ready_completion_json = null;
-    ready_completion_id = 0;
+pub fn requestHover(s: *AppState, path: []const u8, text: []const u8, revision: u64, pos: protocol.Position) ?u64 {
+    if (!s.lsp.capabilities.hover) return null;
+    var uri_buf: [std.fs.max_path_bytes + 16]u8 = undefined;
+    const uri = prepareDocumentUri(s, path, text, revision, &uri_buf) orelse return null;
+    const id = s.lsp.nextRequestId();
+    const msg = features.encodeHover(alloc, id, uri, pos) catch return null;
+    defer alloc.free(msg);
+    return sendFeatureRequest(s, .hover, id, msg);
+}
+
+pub fn requestDefinition(s: *AppState, path: []const u8, text: []const u8, revision: u64, pos: protocol.Position) ?u64 {
+    if (!s.lsp.capabilities.definition) return null;
+    var uri_buf: [std.fs.max_path_bytes + 16]u8 = undefined;
+    const uri = prepareDocumentUri(s, path, text, revision, &uri_buf) orelse return null;
+    const id = s.lsp.nextRequestId();
+    const msg = features.encodeDefinition(alloc, id, uri, pos) catch return null;
+    defer alloc.free(msg);
+    return sendFeatureRequest(s, .definition, id, msg);
+}
+
+pub fn requestReferences(s: *AppState, path: []const u8, text: []const u8, revision: u64, pos: protocol.Position) ?u64 {
+    if (!s.lsp.capabilities.references) return null;
+    var uri_buf: [std.fs.max_path_bytes + 16]u8 = undefined;
+    const uri = prepareDocumentUri(s, path, text, revision, &uri_buf) orelse return null;
+    const id = s.lsp.nextRequestId();
+    const msg = features.encodeReferences(alloc, id, uri, pos, true) catch return null;
+    defer alloc.free(msg);
+    return sendFeatureRequest(s, .references, id, msg);
+}
+
+pub fn requestFormatting(s: *AppState, path: []const u8, text: []const u8, revision: u64, tab_size: u32, insert_spaces: bool) ?u64 {
+    if (!s.lsp.capabilities.formatting) return null;
+    var uri_buf: [std.fs.max_path_bytes + 16]u8 = undefined;
+    const uri = prepareDocumentUri(s, path, text, revision, &uri_buf) orelse return null;
+    const id = s.lsp.nextRequestId();
+    const msg = features.encodeFormatting(alloc, id, uri, tab_size, insert_spaces) catch return null;
+    defer alloc.free(msg);
+    return sendFeatureRequest(s, .formatting, id, msg);
+}
+
+pub fn requestRename(s: *AppState, path: []const u8, text: []const u8, revision: u64, pos: protocol.Position, new_name: []const u8) ?u64 {
+    if (!s.lsp.capabilities.rename or new_name.len == 0) return null;
+    var uri_buf: [std.fs.max_path_bytes + 16]u8 = undefined;
+    const uri = prepareDocumentUri(s, path, text, revision, &uri_buf) orelse return null;
+    const id = s.lsp.nextRequestId();
+    const msg = features.encodeRename(alloc, id, uri, pos, new_name) catch return null;
+    defer alloc.free(msg);
+    return sendFeatureRequest(s, .rename, id, msg);
+}
+
+pub fn requestCodeAction(s: *AppState, path: []const u8, text: []const u8, revision: u64, range: protocol.Range, diag: ?*const protocol.Diagnostic) ?u64 {
+    if (!s.lsp.capabilities.code_action) return null;
+    var uri_buf: [std.fs.max_path_bytes + 16]u8 = undefined;
+    const uri = prepareDocumentUri(s, path, text, revision, &uri_buf) orelse return null;
+    const id = s.lsp.nextRequestId();
+    const msg = features.encodeCodeAction(alloc, id, uri, range, diag) catch return null;
+    defer alloc.free(msg);
+    return sendFeatureRequest(s, .code_action, id, msg);
+}
+
+/// Drops any in-flight or unread response for `kind`.
+pub fn cancelRequest(kind: RequestKind) void {
+    var slot = &slots[@intFromEnum(kind)];
+    slot.pending_id = null;
+    if (slot.ready_json) |old| {
+        alloc.free(old);
+        slot.ready_json = null;
+    }
+    slot.ready_id = 0;
+}
+
+pub fn cancelAllRequests() void {
+    inline for (std.enums.values(RequestKind)) |k| cancelRequest(k);
+}
+
+/// Takes the latest completed JSON-RPC response payload for `kind`. Caller owns `json`.
+pub fn takeResponse(kind: RequestKind) ?ResponsePayload {
+    var slot = &slots[@intFromEnum(kind)];
+    const json = slot.ready_json orelse return null;
+    const id = slot.ready_id;
+    slot.ready_json = null;
+    slot.ready_id = 0;
     return .{ .request_id = id, .json = json };
 }
 
-/// Command palette: stops the running server and clears diagnostics until restarted or another server is opened.
+pub fn cancelCompletion() void {
+    cancelRequest(.completion);
+}
+
+pub fn takeCompletionResponse() ?CompletionPayload {
+    return takeResponse(.completion);
+}
+
+/// Whether the user has LSP enabled (toggled by clicking the footer LSP icon).
+pub fn isEnabled() bool {
+    return !user_disabled;
+}
+
+/// Footer click / command palette: toggles LSP on or off.
+pub fn toggleCommand(s: *AppState, g: *gooey.Window) void {
+    if (!user_disabled and (s.lsp.status == .ready or s.lsp.status == .starting)) {
+        stopCommand(s, g);
+    } else if (!user_disabled and s.lsp.status == .off and s.lsp.server_name.len == 0) {
+        user_disabled = true;
+        stopCurrent(s);
+        g.requestRender();
+    } else {
+        restartCommand(s, g);
+    }
+}
+
+/// Command palette: stops the running server and keeps LSP off until toggled back on.
 pub fn stopCommand(s: *AppState, g: *gooey.Window) void {
+    user_disabled = true;
     stop(s);
     g.requestRender();
 }
 
-/// Command palette: restarts the language server for the currently active file.
+/// Command palette: enables and restarts the language server for the currently active file.
 pub fn restartCommand(s: *AppState, g: *gooey.Window) void {
+    user_disabled = false;
     manual_stop = false;
     unavailable_server = "";
     stopCurrent(s);
@@ -246,7 +387,7 @@ pub fn onWorkspaceChanged(s: *AppState) void {
 }
 
 fn stopCurrent(s: *AppState) void {
-    cancelCompletion();
+    cancelAllRequests();
     s.lsp.stop();
     s.lsp.clearAllDiagnostics();
     running_server = "";
@@ -338,4 +479,36 @@ test "workspaceRoot prefers opened folder and falls back to file dirname" {
     _ = root_node;
     s.root = "/work/proj";
     try std.testing.expectEqualStrings("/work/proj", workspaceRoot(&s, "/work/proj/src/Main.java"));
+}
+
+test "multi-feature response routing isolates request kinds and supports cancellation" {
+    cancelAllRequests();
+    defer cancelAllRequests();
+
+    slots[@intFromEnum(RequestKind.completion)].pending_id = 10;
+    slots[@intFromEnum(RequestKind.hover)].pending_id = 11;
+    slots[@intFromEnum(RequestKind.definition)].pending_id = 12;
+
+    // Unrelated notification is not swallowed by feature router.
+    try std.testing.expect(!routeFeatureResponse("{\"jsonrpc\":\"2.0\",\"method\":\"window/logMessage\",\"params\":{}}"));
+
+    // Responses route to their exact matching feature slot regardless of arrival order.
+    try std.testing.expect(routeFeatureResponse("{\"jsonrpc\":\"2.0\",\"id\":12,\"result\":[]}"));
+    try std.testing.expect(routeFeatureResponse("{\"jsonrpc\":\"2.0\",\"id\":10,\"result\":{\"items\":[]}}"));
+    try std.testing.expect(routeFeatureResponse("{\"jsonrpc\":\"2.0\",\"id\":11,\"result\":{\"contents\":\"int x\"}}"));
+
+    var c_resp = takeCompletionResponse().?;
+    defer c_resp.deinit();
+    try std.testing.expectEqual(@as(u64, 10), c_resp.request_id);
+
+    var h_resp = takeResponse(.hover).?;
+    defer h_resp.deinit();
+    try std.testing.expectEqual(@as(u64, 11), h_resp.request_id);
+
+    var d_resp = takeResponse(.definition).?;
+    defer d_resp.deinit();
+    try std.testing.expectEqual(@as(u64, 12), d_resp.request_id);
+
+    // Taking clears the slot cleanly.
+    try std.testing.expectEqual(@as(?ResponsePayload, null), takeResponse(.hover));
 }

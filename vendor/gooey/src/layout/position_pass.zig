@@ -267,7 +267,7 @@ pub fn computeFloatingPositions(engine: *LayoutEngine) !void {
         const constraint_height = if (floating.expand.height) parent_bbox.height else engine.viewport_height;
 
         // PASS 1: Compute sizes with integrated text wrapping.
-        try computeFloatingSizesWithText(engine, float_idx, constraint_width, constraint_height);
+        _ = try computeFloatingSizesWithText(engine, float_idx, constraint_width, constraint_height);
 
         // Apply expand after sizing (override computed sizes if expand is set).
         if (floating.expand.width) elem.computed.sized_width = parent_bbox.width;
@@ -304,12 +304,13 @@ fn resolveFloatingParentBbox(
 }
 
 /// Compute sizes for a floating element with text wrapping integrated.
+/// Returns true if this element or any descendant changed size after wrapping.
 pub fn computeFloatingSizesWithText(
     engine: *LayoutEngine,
     index: u32,
     max_width: f32,
     max_height: f32,
-) !void {
+) !bool {
     std.debug.assert(max_width >= 0);
     std.debug.assert(max_height >= 0);
 
@@ -351,7 +352,9 @@ pub fn computeFloatingSizesWithText(
             if (child.config.floating == null) {
                 const child_max_w = child.computed.sized_width;
                 const child_max_h = child.computed.sized_height;
-                try computeFloatingSizesWithText(engine, ci, child_max_w, child_max_h);
+                if (try computeFloatingSizesWithText(engine, ci, child_max_w, child_max_h)) {
+                    needs_resize = true;
+                }
             }
             child_idx = child.next_sibling_index;
         }
@@ -362,6 +365,7 @@ pub fn computeFloatingSizesWithText(
         sizing_pass.computeMinSizes(engine, index, 0);
         sizing_pass.computeFinalSizes(engine, index, max_width, max_height, 0);
     }
+    return needs_resize;
 }
 
 /// Position a floating element and its children, clamping to the viewport

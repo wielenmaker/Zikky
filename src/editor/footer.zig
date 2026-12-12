@@ -12,6 +12,9 @@ const AppState = @import("../state.zig").AppState;
 const tabs = @import("tabs.zig");
 const vim = @import("../vim/vim.zig");
 const lsp = @import("../lsp/lsp.zig");
+const lsp_client = @import("../lsp/client.zig");
+const problems = @import("../overlays/problems.zig");
+const clickable = @import("../ui/clickable.zig");
 const icons = @import("../ui/icons.zig");
 const IconView = @import("../ui/icon_view.zig").IconView;
 
@@ -89,7 +92,7 @@ pub const Footer = struct {
             } },
         }, .{
             Left{ .vim_enabled = s.settings.vim_mode, .vim_st = vim_st, .vim_search_open = s.find.open and s.find.vim, .vim_search_back = s.find.backward, .vim_search_query = s.find.query, .pos = pos },
-            Right{ .view = lsp_view },
+            Right{ .view = lsp_view, .notice = s.lsp_ui.notice() },
         }));
     }
 };
@@ -238,24 +241,27 @@ const VimBadge = struct {
 
 const Right = struct {
     view: lsp.StatusView,
+    notice: []const u8 = "",
 
     pub fn render(self: @This(), cx: *Cx) void {
         const c = theme.color;
         const diag = self.view.diagnostics;
         var lsp_buf: [64]u8 = undefined;
         const lsp_label = formatLspLabel(&lsp_buf, self.view);
+        const enabled = lsp_client.isEnabled();
         const beacon_color: Color = switch (self.view.status) {
             .ready => c.syntax.added,
             .starting => c.syntax.number,
             .err => c.syntax.removed,
-            .off => c.muted.withAlpha(0.65),
+            .off => c.muted.withAlpha(if (enabled) 0.65 else 0.45),
         };
         const label_color: Color = switch (self.view.status) {
             .ready, .starting => if (c.dark) Color.hex(0xf4f4f6) else Color.hex(0x4b4a52),
             .err => c.syntax.removed,
-            .off => c.muted,
+            .off => c.muted.withAlpha(if (enabled) 1.0 else 0.65),
         };
         const badge_bg: Color = if (c.dark) Color.hex(0x1c1c1f) else Color.hex(0xffffff);
+        const badge_hover: Color = if (c.dark) Color.hex(0x27272c) else Color.hex(0xf4f4f6);
         const badge_border: Color = if (c.dark) Color.rgba(1, 1, 1, 0.10) else Color.rgba(0, 0, 0, 0.09);
 
         cx.render(ui.box(.{
@@ -263,6 +269,10 @@ const Right = struct {
             .alignment = .{ .cross = .center },
             .gap = 8,
         }, .{
+            ui.when(self.notice.len > 0, .{
+                ui.text(self.notice, .{ .size = 11, .color = c.muted }),
+                Separator{},
+            }),
             ui.when(diag.hasIssues(), .{
                 Diagnostics{ .summary = diag },
                 Separator{},
@@ -271,16 +281,20 @@ const Right = struct {
                 ui.text(self.view.language_display, .{ .size = 11, .color = c.muted, .weight = .medium }),
                 Separator{},
             }),
-            ui.box(.{
+            clickable.box(.{
+                .fill = badge_bg,
+                .hover = badge_hover,
+                .on_click = cx.command(lsp_client.toggleCommand),
+            }, .{
                 .height = 20,
                 .corner_radius = 6,
                 .direction = .row,
                 .gap = 5,
-                .background = badge_bg,
                 .border_width = .{ .all = 1 },
                 .border_color = badge_border,
                 .padding = .{ .each = .{ .top = 0, .right = 7, .bottom = 0, .left = 6 } },
                 .alignment = .{ .main = .center, .cross = .center },
+                .cursor = .pointer,
             }, .{
                 IconView{ .icon = icons.lsp, .size = 13, .color = beacon_color },
                 ui.textFmt("{s}", .{lsp_label}, .{ .size = 10, .color = label_color, .weight = .semibold, .mono = true }),
@@ -294,10 +308,19 @@ const Diagnostics = struct {
 
     pub fn render(self: @This(), cx: *Cx) void {
         const c = theme.color;
-        cx.render(ui.box(.{
+        const hover_bg: Color = if (c.dark) Color.hex(0x242429) else Color.hex(0xebebee);
+        cx.render(clickable.box(.{
+            .fill = Color.transparent,
+            .hover = hover_bg,
+            .on_click = cx.command(problems.toggle),
+        }, .{
+            .height = 20,
+            .corner_radius = 5,
             .direction = .row,
             .alignment = .{ .cross = .center },
+            .padding = .{ .symmetric = .{ .x = 5, .y = 0 } },
             .gap = 6,
+            .cursor = .pointer,
         }, .{
             ui.when(self.summary.errors > 0, .{
                 ui.box(.{ .direction = .row, .alignment = .{ .cross = .center }, .gap = 3 }, .{

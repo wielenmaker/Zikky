@@ -9,6 +9,8 @@ const AppState = @import("state.zig").AppState;
 const picker = @import("overlays/picker.zig");
 const palette = @import("overlays/palette.zig");
 const autocomplete = @import("overlays/autocomplete.zig");
+const problems = @import("overlays/problems.zig");
+const lsp_ui = @import("overlays/lsp_ui.zig");
 const find = @import("editor/find.zig");
 const indent = @import("editor/indent.zig");
 const pairs = @import("editor/pairs.zig");
@@ -25,7 +27,9 @@ pub fn capture(g: *gooey.Window, event: gooey.input.InputEvent) bool {
     if (swipe.capture(s, g, event)) return true;
     if (terminal.capture(s, g, event)) return true;
     if (s.find.open and find.capture(g, event)) return true;
+    if (problems.capture(s, g, event)) return true;
     if (autocomplete.capture(s, g, event)) return true;
+    if (lsp_ui.capture(s, g, event)) return true;
     if (s.settings.vim_mode and vim.capture(g, event)) return true;
     if (indent.capture(s, g, event)) return true;
     return pairs.capture(s, g, event);

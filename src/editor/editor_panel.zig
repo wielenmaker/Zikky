@@ -11,6 +11,7 @@ const vim = @import("../vim/vim.zig");
 const tabs = @import("tabs.zig");
 const syntax = @import("../syntax/syntax.zig");
 const FindBar = @import("find_bar.zig").FindBar;
+const DiagnosticsOverlay = @import("diagnostics_overlay.zig").DiagnosticsOverlay;
 const Footer = @import("footer.zig").Footer;
 const terminal = @import("../terminal/terminal.zig");
 const TermPanel = @import("../terminal/term_view.zig").TermPanel;
@@ -183,6 +184,7 @@ const Container = struct {
                 .cursor_color = if (theme.color.dark) gooey.Color.hex(0xffffff) else gooey.Color.hex(0x4b4a52),
             }),
             ui.when(s.find.open, .{FindBar{}}),
+            DiagnosticsOverlay{ .container_w = self.width },
         })}));
         if (!s.picker.open) if (tabs.editor(cx.window(), id)) |ce| prepare(s, cx.window(), ce, id);
     }
