@@ -311,6 +311,7 @@ pub const Renderer = struct {
 
     fn renderSceneInternal(self: *Self, scene: *const scene_mod.Scene, clear_color: geometry.Color, synchronous: bool) !void {
         if (self.text_pipeline_state) |*tp| tp.nextFrame();
+        if (self.path_pipeline_state) |*pp| pp.nextFrame();
         if (self.polyline_pipeline_state) |*plp| plp.nextFrame();
         if (self.point_cloud_pipeline_state) |*pcp| pcp.nextFrame();
         if (self.colored_point_cloud_pipeline_state) |*cpcp| cpcp.nextFrame();
