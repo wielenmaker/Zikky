@@ -45,7 +45,6 @@ const Surface = struct {
     popover_bg: Color,
     popover_border: Color,
     selected_bg: Color,
-    selected_border: Color,
     hover_bg: Color,
     code_well_bg: Color,
     code_well_border: Color,
@@ -63,7 +62,6 @@ fn surface(is_dark: bool) Surface {
         .popover_bg = Color.hex(0x1c1c1f),
         .popover_border = Color.hex(0x2d2c32),
         .selected_bg = Color.hex(0x2a2a2f),
-        .selected_border = Color.hex(0x3a3a42),
         .hover_bg = Color.hex(0x232328),
         .code_well_bg = Color.hex(0x161619),
         .code_well_border = Color.hex(0x2a2a30),
@@ -76,7 +74,6 @@ fn surface(is_dark: bool) Surface {
         .popover_bg = Color.hex(0xffffff),
         .popover_border = Color.hex(0xe2e2e5),
         .selected_bg = Color.hex(0xf2f2f4),
-        .selected_border = Color.hex(0xdcdce0),
         .hover_bg = Color.hex(0xf7f7f8),
         .code_well_bg = Color.hex(0xf6f6f7),
         .code_well_border = Color.hex(0xe4e4e7),
@@ -347,12 +344,11 @@ const Row = struct {
         const row_id = cx.idFor(null);
         const hovered = cx.window().isHoveredOrDescendant(row_id.id);
         const bg = if (is_selected) surf.selected_bg else if (hovered) surf.hover_bg else Color.transparent;
-        const border = if (is_selected) surf.selected_border else Color.transparent;
 
         // Compute text budgets so label and detail never collide or sit under the scrollbar.
         const has_scroll = ac.count > autocomplete.max_visible_rows;
         const pad_right: f32 = row_pad_x + (if (has_scroll) scrollbar_size + 4 else 0);
-        const inner_w = ac.menu_rect.w - 2 - 2 * inset_pad - row_pad_x - pad_right - 2;
+        const inner_w = ac.menu_rect.w - 2 - 2 * inset_pad - row_pad_x - pad_right;
         const avail_text = @max(60, inner_w - icon_size - icon_label_gap);
 
         const raw_meta = item.displayMeta();
@@ -376,8 +372,6 @@ const Row = struct {
             .gap = 8,
             .corner_radius = active_row_radius,
             .background = bg,
-            .border_width = .{ .all = 1 },
-            .border_color = border,
             .cursor = .pointer,
             .on_click_handler = cx.commandWith(index, autocomplete.pick),
         }, .{

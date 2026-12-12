@@ -64,7 +64,7 @@ pub const Range = struct {
     end: Position = .{},
 };
 
-pub const max_file_diagnostics: usize = 16;
+pub const max_file_diagnostics: usize = 64;
 
 /// One parsed LSP diagnostic with 0-based start/end position, optional code, and message.
 pub const Diagnostic = struct {
@@ -258,9 +258,15 @@ pub fn encodeInitialize(allocator: std.mem.Allocator, id: u64, root_uri: ?[]cons
                 .textDocument = .{
                     .synchronization = .{ .didSave = true },
                     .publishDiagnostics = .{ .relatedInformation = false },
-                    .hover = .{ .contentFormat = &.{"plaintext"} },
-                    .completion = .{ .completionItem = .{ .snippetSupport = false } },
-                    .definition = .{ .linkSupport = false },
+                    .hover = .{ .contentFormat = &.{ "markdown", "plaintext" } },
+                    .completion = .{ .completionItem = .{
+                        .snippetSupport = false,
+                        .documentationFormat = &.{ "markdown", "plaintext" },
+                    } },
+                    .definition = .{ .linkSupport = true },
+                    .references = .{ .dynamicRegistration = false },
+                    .formatting = .{ .dynamicRegistration = false },
+                    .rename = .{ .prepareSupport = false },
                     .codeAction = .{
                         .codeActionLiteralSupport = .{
                             .codeActionKind = .{ .valueSet = &.{ "quickfix", "refactor", "source" } },
@@ -747,6 +753,9 @@ test "initialize request and capability parsing" {
     const frame = (try nextFrame(req)).?;
     try std.testing.expect(std.mem.indexOf(u8, frame.body, "\"method\":\"initialize\"") != null);
     try std.testing.expect(std.mem.indexOf(u8, frame.body, "\"rootUri\":\"file:///tmp/project\"") != null);
+    // Ensure client capabilities serialize as JSON objects (never empty tuple arrays `[]`, which strict LSP4J/jdtls rejects).
+    try std.testing.expect(std.mem.indexOf(u8, frame.body, "\"references\":{") != null);
+    try std.testing.expect(std.mem.indexOf(u8, frame.body, "\"formatting\":{") != null);
 
     const resp =
         \\{"jsonrpc":"2.0","id":1,"result":{"capabilities":{

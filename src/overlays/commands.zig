@@ -16,6 +16,8 @@ const settings_window = @import("../settings/settings_window.zig");
 const shortcuts = @import("../shortcuts/shortcuts.zig");
 const lsp_client = @import("../lsp/client.zig");
 const autocomplete = @import("autocomplete.zig");
+const problems = @import("problems.zig");
+const lsp_ui = @import("lsp_ui.zig");
 
 const Run = *const fn (*AppState, *gooey.Window) void;
 
@@ -51,6 +53,17 @@ pub const root = [_]Command{
     .{ .title = "Toggle Word Wrap", .run = flip(.soft_wrap) },
     .{ .title = "Toggle Line Numbers", .run = flip(.line_numbers) },
     .{ .title = "LSP: Trigger Completion", .run = autocomplete.triggerCommand },
+    .{ .title = "LSP: Show Hover", .run = lsp_ui.showHoverCommand },
+    .{ .title = "LSP: Go to Definition", .run = lsp_ui.gotoDefinitionCommand },
+    .{ .title = "LSP: Find References", .run = lsp_ui.findReferencesCommand },
+    .{ .title = "LSP: Code Actions / Quick Fix", .run = lsp_ui.codeActionsCommand },
+    .{ .title = "LSP: Rename Symbol…", .run = lsp_ui.renameSymbolCommand },
+    .{ .title = "LSP: Format Document", .run = lsp_ui.formatDocumentCommand },
+    .{ .title = "LSP: Show Problems", .run = problems.toggle },
+    .{ .title = "LSP: Next Diagnostic", .run = lsp_ui.nextDiagnosticCommand },
+    .{ .title = "LSP: Previous Diagnostic", .run = lsp_ui.prevDiagnosticCommand },
+    .{ .title = "LSP: Navigate Back", .run = lsp_ui.navigateBackCommand },
+    .{ .title = "LSP: Toggle Server", .run = lsp_client.toggleCommand },
     .{ .title = "LSP: Restart Server", .run = lsp_client.restartCommand },
     .{ .title = "LSP: Stop Server", .run = lsp_client.stopCommand },
 };

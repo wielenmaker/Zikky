@@ -586,6 +586,10 @@ pub const DispatchTree = struct {
 
             const node = self.getNodeConst(current_id) orelse continue;
 
+            // `pointer_events = .none` makes this node and its entire subtree
+            // transparent to hit testing (e.g. non-blocking overlays and canvases).
+            if (node.pointer_events_none) continue;
+
             // Check if this node contains the point.
             const in_clip = if (node.clip) |clip| clip.contains(x, y) else true;
             const contains_point = in_clip and if (node.bounds) |bounds|
@@ -595,10 +599,8 @@ pub const DispatchTree = struct {
                 true; // No bounds = assume contains (for structural nodes).
 
             if (contains_point) {
-                // Only accept this node if:
-                // - z_index >= best so far (equal z_index: later in tree order wins)
-                // - pointer_events_none is false (otherwise transparent to hit testing)
-                if (node.z_index >= best_z and !node.pointer_events_none) {
+                // Equal z_index: later in tree order wins.
+                if (node.z_index >= best_z) {
                     result = current_id;
                     best_z = node.z_index;
                 }
@@ -1633,4 +1635,34 @@ test "DispatchTree click_outside_nodes tracks only nodes with listeners" {
 
     _ = root;
     _ = child2;
+}
+
+test "DispatchTree hitTest skips pointer_events_none subtrees including raised children" {
+    const allocator = std.testing.allocator;
+    var tree = DispatchTree.init(allocator);
+    defer tree.deinit();
+
+    const root = tree.pushNode();
+    tree.setBounds(root, .{ .x = 0, .y = 0, .width = 400, .height = 300 });
+
+    const editor = tree.pushNode();
+    tree.setBounds(editor, .{ .x = 0, .y = 0, .width = 400, .height = 300 });
+    tree.popNode();
+
+    // Raised floating overlay marked pointer_events_none with a child canvas at z_index = 2.
+    const overlay = tree.pushNode();
+    tree.setBounds(overlay, .{ .x = 0, .y = 0, .width = 400, .height = 300 });
+    tree.getNode(overlay).?.z_index = 2;
+    tree.getNode(overlay).?.pointer_events_none = true;
+    tree.markFloating();
+
+    const canvas = tree.pushNode();
+    tree.setBounds(canvas, .{ .x = 0, .y = 0, .width = 400, .height = 300 });
+    tree.getNode(canvas).?.z_index = 2;
+    tree.popNode();
+
+    tree.popNode();
+    tree.popNode();
+
+    try std.testing.expectEqual(editor, tree.hitTest(100, 100).?);
 }

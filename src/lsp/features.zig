@@ -392,7 +392,7 @@ pub fn encodeCodeAction(a: std.mem.Allocator, id: u64, uri: []const u8, range: R
             },
             .severity = @intFromEnum(d.severity),
             .code = d.code(),
-            .source = if (d.source().len > 0) d.source() else "Java",
+            .source = d.source(),
             .message = d.message(),
         };
         break :blk one[0..1];
@@ -825,8 +825,16 @@ pub fn parseCodeActionsResult(a: std.mem.Allocator, json_bytes: []const u8) ![]C
         const o = entry.object;
         const title_val = o.get("title") orelse continue;
         if (title_val != .string or title_val.string.len == 0) continue;
-        const edit_val = o.get("edit") orelse continue;
-        if (edit_val != .object) continue;
+        const edit_val: std.json.Value = blk: {
+            if (o.get("edit")) |ev| if (ev == .object) break :blk ev;
+            // Support JDTLS / LSP commands carrying an embedded WorkspaceEdit argument.
+            if (o.get("command")) |cv| if (cv == .object) {
+                if (cv.object.get("arguments")) |args| if (args == .array and args.array.items.len > 0) {
+                    if (args.array.items[0] == .object) break :blk args.array.items[0];
+                };
+            };
+            continue;
+        };
         var we = try parseWorkspaceEditValue(a, edit_val);
         if (we.files.len == 0) {
             we.deinit(a);
@@ -1077,9 +1085,11 @@ test "hover, completion, location, code action, and workspace edit parsers" {
     try std.testing.expectEqualStrings("bar", we.files[0].edits[0].new_text);
 
     // CodeAction with inline edit
-    const ca_json = "{\"jsonrpc\":\"2.0\",\"id\":6,\"result\":[{\"title\":\"Change type to String\",\"kind\":\"quickfix\",\"edit\":{\"changes\":{\"file:///tmp/A.java\":[{\"range\":{\"start\":{\"line\":3,\"character\":8},\"end\":{\"line\":3,\"character\":11}},\"newText\":\"String\"}]}}}]}";
+    const ca_json = "{\"jsonrpc\":\"2.0\",\"id\":6,\"result\":[{\"title\":\"Change type to String\",\"kind\":\"quickfix\",\"edit\":{\"changes\":{\"file:///tmp/A.java\":[{\"range\":{\"start\":{\"line\":3,\"character\":8},\"end\":{\"line\":3,\"character\":11}},\"newText\":\"String\"}]}}},{\"title\":\"Import List\",\"kind\":\"quickfix\",\"command\":{\"command\":\"java.apply.workspaceEdit\",\"arguments\":[{\"changes\":{\"file:///tmp/A.java\":[{\"range\":{\"start\":{\"line\":0,\"character\":0},\"end\":{\"line\":0,\"character\":0}},\"newText\":\"import java.util.List;\\n\"}]}}]}}]}";
     const actions = try parseCodeActionsResult(a, ca_json);
     defer freeCodeActions(a, actions);
-    try std.testing.expectEqual(@as(usize, 1), actions.len);
+    try std.testing.expectEqual(@as(usize, 2), actions.len);
     try std.testing.expectEqualStrings("Change type to String", actions[0].title);
+    try std.testing.expectEqualStrings("Import List", actions[1].title);
+    try std.testing.expectEqualStrings("import java.util.List;\n", actions[1].edit.files[0].edits[0].new_text);
 }
