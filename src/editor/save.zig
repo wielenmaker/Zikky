@@ -11,6 +11,7 @@ const AppState = @import("../state.zig").AppState;
 const workspace = @import("../tree/workspace.zig");
 const tab_actions = @import("tab_actions.zig");
 const lsp_client = @import("../lsp/client.zig");
+const lsp_ui = @import("../overlays/lsp_ui.zig");
 
 
 const CreateMode = enum { interactive, closing };
@@ -85,7 +86,25 @@ pub fn confirmQuit(s: *AppState, g: *gooey.Window) void {
 /// ⌘S.
 pub fn run(s: *AppState, g: *gooey.Window) void {
     const t = s.tabs.active() orelse return g.deferCommand(saveScratch);
-    if (t.node == tabs.untitled) g.deferCommand(saveUntitled) else _ = saveTab(s, g, t, .interactive);
+    if (t.node == tabs.untitled) return g.deferCommand(saveUntitled);
+    if (s.settings.lsp_format_on_save and lsp_ui.beginFormatOnSave(s, g, t)) return;
+    _ = saveTab(s, g, t, .interactive);
+}
+
+/// Immediately writes an existing file-backed tab to disk, flushes LSP didChange/didSave,
+/// and marks the tab clean. Used both directly and as the completion step of format-on-save.
+pub fn writeRealTab(s: *AppState, g: *gooey.Window, t: *tabs.Tab) bool {
+    if (t.node == tabs.untitled or t.node >= s.tree.node_count or t.pending != null or t.placeholder.len > 0) return false;
+    const ce = tabs.editor(g, t.id()) orelse return false;
+    const text = ce.getText();
+    if (s.lsp_ui.format_then_save and s.lsp_ui.format_save_node == t.node) {
+        s.lsp_ui.format_then_save = false;
+        s.lsp_ui.format_save_node = tabs.untitled;
+        s.lsp_ui.format_save_deadline_ms = 0;
+    }
+    std.Io.Dir.writeFile(.cwd(), g.io, .{ .sub_path = s.paths[t.node], .data = text }) catch return false;
+    lsp_client.didSaveVersioned(s, s.paths[t.node], text, ce.text_area.revision);
+    return markClean(t, text);
 }
 
 /// Writes the tab's text to its file, or asks where when it has none; false if nothing was saved.
@@ -106,12 +125,9 @@ fn saveTab(s: *AppState, g: *gooey.Window, t: *tabs.Tab, mode: CreateMode) bool 
             },
             .written => {},
         }
-    } else {
-        if (t.pending != null or t.placeholder.len > 0) return false;
-        std.Io.Dir.writeFile(.cwd(), g.io, .{ .sub_path = s.paths[t.node], .data = text }) catch return false;
-        lsp_client.didSave(s, s.paths[t.node], text);
+        return markClean(t, text);
     }
-    return markClean(t, text);
+    return writeRealTab(s, g, t);
 }
 
 fn attachSaved(t: *tabs.Tab, node: u32) void {

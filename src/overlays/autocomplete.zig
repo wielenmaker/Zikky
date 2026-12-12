@@ -224,12 +224,14 @@ fn handleEdit(s: *AppState, g: *gooey.Window, ce: *CodeEditorState, prev_cursor:
     const ls = lineStart(text, cur);
     const prev_ch: ?u8 = if (cur > ls) text[cur - 1] else null;
 
-    // A) Trigger character just typed (e.g. `.` or `:`): always fire fresh request.
-    if (prev_ch) |ch| {
-        if (cur > prev_cursor and s.lsp.capabilities.isCompletionTrigger(ch)) {
-            requestAtCursor(s, ce, .trigger_character, ch);
-            g.requestRender();
-            return;
+    // A) Trigger character just typed (e.g. `.` or `:`): fire fresh request when auto-popup is enabled.
+    if (s.settings.lsp_autocomplete) {
+        if (prev_ch) |ch| {
+            if (cur > prev_cursor and s.lsp.capabilities.isCompletionTrigger(ch)) {
+                requestAtCursor(s, ce, .trigger_character, ch);
+                g.requestRender();
+                return;
+            }
         }
     }
 
@@ -284,7 +286,7 @@ fn handleEdit(s: *AppState, g: *gooey.Window, ce: *CodeEditorState, prev_cursor:
     }
 
     // C) Menu was closed: auto-trigger when typing an identifier at the end of a token.
-    if (prev_ch != null and isIdentChar(prev_ch.?) and cur > prev_cursor) {
+    if (s.settings.lsp_autocomplete and prev_ch != null and isIdentChar(prev_ch.?) and cur > prev_cursor) {
         const at_token_end = cur == text.len or !isIdentChar(text[cur]);
         if (at_token_end) {
             const tok_start = identifierStart(text, cur);

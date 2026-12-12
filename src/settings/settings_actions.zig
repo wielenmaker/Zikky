@@ -10,6 +10,10 @@ const workspace = @import("../tree/workspace.zig");
 const settings_panes = @import("settings_panes.zig");
 const Settings = @import("settings.zig").Settings;
 const AppState = @import("../state.zig").AppState;
+const lsp = @import("../lsp/lsp.zig");
+const lsp_client = @import("../lsp/client.zig");
+const autocomplete = @import("../overlays/autocomplete.zig");
+const lsp_ui = @import("../overlays/lsp_ui.zig");
 
 pub fn selectPane(s: *AppState, _: *gooey.Window, pane: u8) void {
     s.settings_pane = pane;
@@ -30,8 +34,24 @@ pub fn flip(s: *AppState, _: *gooey.Window, sw: Settings.Switch) void {
     switch (sw) {
         .vim_mode => applyVim(s, s.main),
         .show_hidden => workspace.reload(s, s.main),
+        .lsp_enabled => lsp_client.applySettings(s, s.main),
+        .lsp_autocomplete => if (!s.settings.lsp_autocomplete) {
+            autocomplete.reset(&s.autocomplete);
+            lsp_client.cancelCompletion();
+        },
+        .lsp_hover => if (!s.settings.lsp_hover and !s.lsp_ui.hover_from_keyboard) {
+            lsp_ui.closeHover(&s.lsp_ui);
+        },
         else => {},
     }
+    s.main.requestRender();
+}
+
+pub fn toggleLspServer(s: *AppState, _: *gooey.Window, idx: u8) void {
+    if (idx >= lsp.servers.len) return;
+    _ = s.settings.toggleLspServer(s.arena, lsp.servers[idx].name);
+    save(s, s.main);
+    lsp_client.applySettings(s, s.main);
     s.main.requestRender();
 }
 

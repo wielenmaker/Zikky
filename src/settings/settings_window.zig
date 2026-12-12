@@ -14,7 +14,7 @@ const ui = gooey.ui;
 const Cx = gooey.Cx;
 const Handle = gooey.runtime.WindowHandle(AppState);
 
-pub var app: *gooey.runtime.MultiWindowApp = undefined;
+pub var app: ?*gooey.runtime.MultiWindowApp = null;
 var handle = Handle.invalid();
 
 /// Opens the window, or brings it to the front. Deferred: it runs from a
@@ -27,12 +27,20 @@ pub fn close(_: *AppState, g: *gooey.Window) void {
     g.deferCommand(hide);
 }
 
+/// Re-renders the settings window when open (e.g. after toggling LSP from the footer).
+pub fn requestRender() void {
+    const a = app orelse return;
+    const plat = a.getPlatform();
+    if (handle.isValid(plat)) handle.requestRender(plat);
+}
+
 fn show(s: *AppState, _: *gooey.Window) void {
-    const plat = app.getPlatform();
+    const a = app orelse return;
+    const plat = a.getPlatform();
     if (handle.isValid(plat)) return handle.focus(plat);
     s.exclude_edit = s.settings.exclude;
     s.recording = null;
-    handle = app.openWindow(AppState, s, render, .{
+    handle = a.openWindow(AppState, s, render, .{
         .title = "",
         .width = 760,
         .height = 560,
@@ -45,7 +53,8 @@ fn show(s: *AppState, _: *gooey.Window) void {
 
 /// Not deferred: also called as the main window closes.
 pub fn hide(_: *AppState, _: *gooey.Window) void {
-    const plat = app.getPlatform();
+    const a = app orelse return;
+    const plat = a.getPlatform();
     if (handle.isValid(plat)) handle.close(plat);
 }
 
