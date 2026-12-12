@@ -99,6 +99,25 @@ const jdtls_spec = ServerSpec{
     .default_capabilities = .{ .text_document_sync = .incremental, .hover = true, .completion = true, .definition = true, .references = true, .formatting = true, .diagnostics = true, .rename = true, .code_action = true },
 };
 
+/// Registered language server shown in Settings › LSP.
+pub const ServerEntry = struct {
+    name: []const u8,
+    languages: []const u8,
+};
+
+/// All unique language servers Zikky can auto-start, in display order.
+pub const servers = [_]ServerEntry{
+    .{ .name = zls_spec.name, .languages = "Zig" },
+    .{ .name = rust_analyzer_spec.name, .languages = "Rust" },
+    .{ .name = ts_server_spec.name, .languages = "TypeScript / JavaScript" },
+    .{ .name = pyright_spec.name, .languages = "Python" },
+    .{ .name = gopls_spec.name, .languages = "Go" },
+    .{ .name = clangd_spec.name, .languages = "C / C++" },
+    .{ .name = sourcekit_spec.name, .languages = "Swift" },
+    .{ .name = jdtls_spec.name, .languages = "Java" },
+    .{ .name = lua_ls_spec.name, .languages = "Lua" },
+};
+
 pub const plain_text = Language{
     .id = "plaintext",
     .display = "Plain Text",
@@ -319,6 +338,17 @@ pub const LspState = struct {
         self.status = .off;
         self.capabilities = .{};
         self.last_error = "";
+        self.refreshServerName();
+    }
+
+    /// Keeps `server_name` aligned with the active file's language when no server is running.
+    pub fn refreshServerName(self: *LspState) void {
+        if (self.status != .off and self.status != .err) return;
+        if (!self.has_file) {
+            self.server_name = "";
+            return;
+        }
+        self.server_name = if (serverForLanguage(self.language_id)) |spec| spec.name else "";
     }
 
     /// Sends `textDocument/didOpen` if the server is ready and a transport is attached.
@@ -743,4 +773,23 @@ test "transport lifecycle: start, initialize, diagnostics, error, stop" {
     try std.testing.expectEqual(Severity.err, line_diag.severity);
     try std.testing.expectEqualStrings("cannot find symbol", line_diag.message());
     try std.testing.expectEqual(@as(?*const Diagnostic, null), st.activeDiagnosticAtLine(0));
+}
+
+test "servers registry covers every language server without duplicates" {
+    for (servers, 0..) |entry, i| {
+        for (servers[i + 1 ..]) |other| {
+            try std.testing.expect(!std.mem.eql(u8, entry.name, other.name));
+        }
+    }
+    for (languages) |lang| {
+        const spec = lang.server orelse continue;
+        var found = false;
+        for (servers) |entry| {
+            if (std.mem.eql(u8, entry.name, spec.name)) {
+                found = true;
+                break;
+            }
+        }
+        try std.testing.expect(found);
+    }
 }

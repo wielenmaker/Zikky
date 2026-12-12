@@ -7,6 +7,9 @@ const std = @import("std");
 const gooey = @import("gooey");
 const AppState = @import("../state.zig").AppState;
 const tabs = @import("../editor/tabs.zig");
+const store = @import("../store.zig");
+const Settings = @import("../settings/settings.zig").Settings;
+const settings_window = @import("../settings/settings_window.zig");
 const lsp = @import("lsp.zig");
 const protocol = @import("protocol.zig");
 const features = @import("features.zig");
@@ -36,7 +39,6 @@ var running_server: []const u8 = "";
 var running_root_buf: [std.fs.max_path_bytes]u8 = undefined;
 var running_root_len: usize = 0;
 var unavailable_server: []const u8 = "";
-var user_disabled: bool = false;
 var manual_stop: bool = false;
 var docs: [tabs.max]OpenDoc = undefined;
 var doc_count: usize = 0;
@@ -119,24 +121,38 @@ pub fn sync(s: *AppState, g: *gooey.Window) void {
 
     // 3. Auto-start (or switch) the server for the active real file when enabled and installed.
     const active_path = s.lsp.activePath();
-    if (!user_disabled and active_path.len > 0) {
+    if (!s.settings.lsp_enabled) {
+        if (running_server.len > 0 or s.lsp.status != .off) {
+            stopCurrent(s);
+            s.autocomplete.open = false;
+            s.problems.open = false;
+        }
+    } else if (active_path.len > 0) {
         if (lsp.serverForLanguage(s.lsp.language_id)) |spec| {
-            const root = workspaceRoot(s, active_path);
-            const server_changed = !std.mem.eql(u8, running_server, spec.name) or !std.mem.eql(u8, runningRoot(), root);
-            if (server_changed) {
-                manual_stop = false;
-                unavailable_server = "";
-            }
-            if (!manual_stop and (server_changed or s.lsp.status == .off)) {
-                if (!std.mem.eql(u8, unavailable_server, spec.name)) {
-                    if (StdioTransport.commandExists(spec.command[0])) {
-                        stopCurrent(s);
-                        running_server = spec.name;
-                        setRunningRoot(root);
-                        s.lsp.startServer(alloc, root);
-                    } else {
-                        if (running_server.len > 0) stopCurrent(s);
-                        unavailable_server = spec.name;
+            if (!s.settings.lspServerEnabled(spec.name)) {
+                if (running_server.len > 0) {
+                    stopCurrent(s);
+                    s.autocomplete.open = false;
+                    s.problems.open = false;
+                }
+            } else {
+                const root = workspaceRoot(s, active_path);
+                const server_changed = !std.mem.eql(u8, running_server, spec.name) or !std.mem.eql(u8, runningRoot(), root);
+                if (server_changed) {
+                    manual_stop = false;
+                    unavailable_server = "";
+                }
+                if (!manual_stop and (server_changed or s.lsp.status == .off)) {
+                    if (!std.mem.eql(u8, unavailable_server, spec.name)) {
+                        if (StdioTransport.commandExists(spec.command[0])) {
+                            stopCurrent(s);
+                            running_server = spec.name;
+                            setRunningRoot(root);
+                            s.lsp.startServer(alloc, root);
+                        } else {
+                            if (running_server.len > 0) stopCurrent(s);
+                            unavailable_server = spec.name;
+                        }
                     }
                 }
             }
@@ -150,13 +166,36 @@ pub fn sync(s: *AppState, g: *gooey.Window) void {
 }
 
 /// Sends `textDocument/didSave` for a saved file if it belongs to the active server.
+/// When `revision` is supplied, flushes any pending `didOpen`/`didChange` first so
+/// the server's in-memory text matches the bytes written to disk (e.g. format-on-save).
 pub fn didSave(s: *AppState, path: []const u8, text: []const u8) void {
+    didSaveVersioned(s, path, text, null);
+}
+
+pub fn didSaveVersioned(s: *AppState, path: []const u8, text: []const u8, revision: ?u64) void {
     if (s.lsp.status != .ready or running_server.len == 0 or path.len == 0) return;
     const lang = lsp.languageForFile(path);
     const spec = lang.server orelse return;
     if (!std.mem.eql(u8, spec.name, running_server)) return;
     var canon_buf: [std.fs.max_path_bytes]u8 = undefined;
     const canon = lsp.normalizePath(&canon_buf, path);
+    if (canon.len == 0) return;
+    if (revision) |rev| {
+        if (findDoc(canon)) |doc| {
+            if (rev != doc.revision) {
+                doc.version += 1;
+                doc.revision = rev;
+                s.lsp.didChange(alloc, canon, doc.version, text);
+            }
+        } else if (doc_count < docs.len) {
+            var doc = &docs[doc_count];
+            doc.setPath(canon);
+            doc.version = 1;
+            doc.revision = rev;
+            doc_count += 1;
+            s.lsp.didOpen(alloc, canon, lang.id, doc.version, text);
+        }
+    }
     s.lsp.didSave(alloc, canon, text);
 }
 
@@ -338,38 +377,64 @@ pub fn takeCompletionResponse() ?CompletionPayload {
     return takeResponse(.completion);
 }
 
-/// Whether the user has LSP enabled (toggled by clicking the footer LSP icon).
-pub fn isEnabled() bool {
-    return !user_disabled;
+/// Whether the user has LSP enabled globally (persisted in `Settings.lsp_enabled`).
+pub fn isEnabled(s: *const AppState) bool {
+    return s.settings.lsp_enabled;
 }
 
-/// Footer click / command palette: toggles LSP on or off.
-pub fn toggleCommand(s: *AppState, g: *gooey.Window) void {
-    if (!user_disabled and (s.lsp.status == .ready or s.lsp.status == .starting)) {
-        stopCommand(s, g);
-    } else if (!user_disabled and s.lsp.status == .off and s.lsp.server_name.len == 0) {
-        user_disabled = true;
-        stopCurrent(s);
+/// Applies changes to `s.settings.lsp_enabled` or `s.settings.lsp_disabled_servers` immediately.
+pub fn applySettings(s: *AppState, g: *gooey.Window) void {
+    if (!s.settings.lsp_enabled) {
+        stop(s);
+        s.autocomplete.open = false;
+        s.problems.open = false;
         g.requestRender();
+        return;
+    }
+    if (running_server.len > 0 and !s.settings.lspServerEnabled(running_server)) {
+        stopCurrent(s);
+        s.autocomplete.open = false;
+        s.problems.open = false;
+        g.requestRender();
+        return;
+    }
+    manual_stop = false;
+    unavailable_server = "";
+    sync(s, g);
+    g.requestRender();
+}
+
+/// Footer click / command palette: 1-click master LSP toggle (or restarts if `.err`).
+pub fn toggleCommand(s: *AppState, g: *gooey.Window) void {
+    if (s.settings.lsp_enabled and s.lsp.status == .err) {
+        restartCommand(s, g);
+    } else if (s.settings.lsp_enabled) {
+        stopCommand(s, g);
     } else {
         restartCommand(s, g);
     }
 }
 
-/// Command palette: stops the running server and keeps LSP off until toggled back on.
+/// Command palette: stops the running server and persists LSP off until toggled back on.
 pub fn stopCommand(s: *AppState, g: *gooey.Window) void {
-    user_disabled = true;
+    s.settings.lsp_enabled = false;
+    store.save(g.io, Settings.file, s.settings);
     stop(s);
+    s.autocomplete.open = false;
+    s.problems.open = false;
+    settings_window.requestRender();
     g.requestRender();
 }
 
 /// Command palette: enables and restarts the language server for the currently active file.
 pub fn restartCommand(s: *AppState, g: *gooey.Window) void {
-    user_disabled = false;
+    s.settings.lsp_enabled = true;
+    store.save(g.io, Settings.file, s.settings);
     manual_stop = false;
     unavailable_server = "";
     stopCurrent(s);
     sync(s, g);
+    settings_window.requestRender();
     g.requestRender();
 }
 

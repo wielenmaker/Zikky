@@ -44,6 +44,7 @@ pub const DiagnosticsOverlay = struct {
 
     pub fn render(self: @This(), cx: *Cx) void {
         const s = cx.state(AppState);
+        if (!s.settings.lsp_diagnostics and !s.settings.lsp_diagnostic_pill) return;
         const diags = s.lsp.activeDiagnosticsList();
         if (diags.len == 0) return;
 
@@ -51,31 +52,32 @@ pub const DiagnosticsOverlay = struct {
         const ta = &ce.text_area;
         if (ce.bounds.width <= 0 or ce.bounds.height <= 0 or ta.line_height <= 0) return;
 
-        paint_state = .{
-            .ce = ce,
-            .diags = diags,
-            .cell_w = @max(6, s.cell_w),
-        };
-
         // 1. Non-blocking canvas aligned with the code editor for squiggles + gutter dots.
-        cx.render(ui.box(.{
-            .width = ce.bounds.width,
-            .height = ce.bounds.height,
-            .pointer_events = .none,
-            .floating = .{
-                .attach_to_parent = false,
-                .element_anchor = .left_top,
-                .parent_anchor = .left_top,
-                .offset_x = ce.bounds.x,
-                .offset_y = ce.bounds.y,
-                .z_index = 2,
-            },
-        }, .{
-            ui.canvas(ce.bounds.width, ce.bounds.height, paintDiagnostics),
-        }));
+        if (s.settings.lsp_diagnostics) {
+            paint_state = .{
+                .ce = ce,
+                .diags = diags,
+                .cell_w = @max(6, s.cell_w),
+            };
+            cx.render(ui.box(.{
+                .width = ce.bounds.width,
+                .height = ce.bounds.height,
+                .pointer_events = .none,
+                .floating = .{
+                    .attach_to_parent = false,
+                    .element_anchor = .left_top,
+                    .parent_anchor = .left_top,
+                    .offset_x = ce.bounds.x,
+                    .offset_y = ce.bounds.y,
+                    .z_index = 2,
+                },
+            }, .{
+                ui.canvas(ce.bounds.width, ce.bounds.height, paintDiagnostics),
+            }));
+        }
 
         // 2. Active-line diagnostic pill at bottom-right of the editor container when no overlay is up.
-        if (!s.autocomplete.open and !s.problems.open and !s.lsp_ui.hover_open and !s.lsp_ui.hasModalPopover() and !s.find.open and !s.picker.open and !s.palette.open) {
+        if (s.settings.lsp_diagnostic_pill and !s.autocomplete.open and !s.problems.open and !s.lsp_ui.hover_open and !s.lsp_ui.hasModalPopover() and !s.find.open and !s.picker.open and !s.palette.open) {
             const cur_pos = protocol.byteOffsetToPosition(ta.getText(), ta.cursor_byte);
             if (s.lsp.activeDiagnosticAtLine(cur_pos.line)) |diag| {
                 const pill = ActiveLinePill{ .diag = diag, .max_w = @min(520, @max(180, self.container_w - 32)) };

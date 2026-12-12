@@ -15,6 +15,7 @@ const ThemeTiles = @import("theme_tiles.zig").ThemeTiles;
 const SettingsPreview = @import("settings_preview.zig").SettingsPreview;
 const FontButton = @import("font_button.zig").FontButton;
 const ShortcutField = @import("shortcut_field.zig").ShortcutField;
+const lsp = @import("../lsp/lsp.zig");
 
 const ui = gooey.ui;
 const Cx = gooey.Cx;
@@ -93,16 +94,20 @@ const Sections = struct {
     width: f32,
 
     pub fn render(self: @This(), cx: *Cx) void {
-        for (self.pane.sections) |*sec| cx.render(ui.box(.{
-            .fill_width = true,
-            .padding = .{ .each = .{ .top = 12, .right = 0, .bottom = 0, .left = 12 } },
-            .gap = 10,
-        }, .{
-            ui.when(sec.title.len > 0, .{ui.box(.{ .padding = .{ .each = .{ .top = 0, .right = 0, .bottom = 0, .left = 10 } } }, .{
-                ui.text(sec.title, .{ .size = theme.settings.text_size, .weight = .bold, .color = theme.color.settings.title }),
-            })}),
-            Group{ .rows = sec.rows, .width = self.width - 12 },
-        }));
+        const s = cx.state(AppState);
+        for (self.pane.sections) |*sec| {
+            if (sec.requires) |sw| if (!s.settings.get(sw)) continue;
+            cx.render(ui.box(.{
+                .fill_width = true,
+                .padding = .{ .each = .{ .top = 12, .right = 0, .bottom = 0, .left = 12 } },
+                .gap = 10,
+            }, .{
+                ui.when(sec.title.len > 0, .{ui.box(.{ .padding = .{ .each = .{ .top = 0, .right = 0, .bottom = 0, .left = 10 } } }, .{
+                    ui.text(sec.title, .{ .size = theme.settings.text_size, .weight = .bold, .color = theme.color.settings.title }),
+                })}),
+                Group{ .rows = sec.rows, .width = self.width - 12 },
+            }));
+        }
     }
 };
 
@@ -180,6 +185,21 @@ const Control = struct {
             .shortcut => |id| cx.render(ShortcutField{ .id = id }),
             .font => cx.render(FontButton{}),
             .toggle => |sw| cx.render(Toggle{ .on = s.settings.get(sw), .on_click = cx.commandWith(sw, settings_actions.flip) }),
+            .lsp_server => |idx| blk: {
+                const entry = lsp.servers[idx];
+                cx.render(ui.box(.{
+                    .direction = .row,
+                    .alignment = .{ .cross = .center },
+                    .gap = 10,
+                }, .{
+                    ui.text(entry.name, .{ .size = 11, .color = theme.color.muted, .mono = true }),
+                    Toggle{
+                        .on = s.settings.lspServerEnabled(entry.name),
+                        .on_click = cx.commandWith(idx, settings_actions.toggleLspServer),
+                    },
+                }));
+                break :blk;
+            },
             .font_size => cx.render(Stepper{
                 .value = ui.textFmt("{d} pt", .{s.settings.font_size}, .{}).content,
                 .on_down = cx.command(font_actions.zoomOut),

@@ -144,6 +144,7 @@ test {
     _ = @import("editor/diagnostics_overlay.zig");
     _ = @import("editor/editor_panel.zig");
     _ = @import("settings/settings.zig");
+    _ = @import("settings/settings_panes.zig");
     _ = @import("overlays/fuzzy.zig");
     _ = @import("editor/find.zig");
     _ = @import("editor/indent.zig");

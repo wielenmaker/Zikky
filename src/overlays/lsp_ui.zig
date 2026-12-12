@@ -17,6 +17,7 @@ const features = @import("../lsp/features.zig");
 const lsp_client = @import("../lsp/client.zig");
 const tabs = @import("../editor/tabs.zig");
 const tab_actions = @import("../editor/tab_actions.zig");
+const save = @import("../editor/save.zig");
 const session = @import("../session.zig");
 const autocomplete = @import("autocomplete.zig");
 const problems = @import("problems.zig");
@@ -36,6 +37,7 @@ pub const action_max_visible: u32 = 8;
 const hover_dwell_ms: i64 = 350;
 const hover_dismiss_grace_ms: i64 = 200;
 const notice_duration_ms: i64 = 2200;
+const format_on_save_timeout_ms: i64 = 1500;
 const max_nav_history: usize = 32;
 
 pub const LocationsKind = enum {
@@ -128,6 +130,9 @@ pub const LspUi = struct {
     format_pending_id: ?u64 = null,
     format_editor: usize = 0,
     format_revision: u64 = 0,
+    format_then_save: bool = false,
+    format_save_node: u32 = tabs.untitled,
+    format_save_deadline_ms: i64 = 0,
     rename_pending_id: ?u64 = null,
     actions_pending_id: ?u64 = null,
 
@@ -241,6 +246,9 @@ pub fn closeAll(s: *AppState) void {
     u.def_pending_id = null;
     u.refs_pending_id = null;
     u.format_pending_id = null;
+    u.format_then_save = false;
+    u.format_save_node = tabs.untitled;
+    u.format_save_deadline_ms = 0;
     u.rename_pending_id = null;
     u.actions_pending_id = null;
 }
@@ -343,6 +351,53 @@ pub fn formatDocumentCommand(s: *AppState, g: *gooey.Window) void {
         s.lsp_ui.format_pending_id = id;
         s.lsp_ui.format_editor = @intFromPtr(ce);
         s.lsp_ui.format_revision = ta.revision;
+        s.lsp_ui.format_then_save = false;
+        s.lsp_ui.format_save_node = tabs.untitled;
+        s.lsp_ui.format_save_deadline_ms = 0;
+    }
+}
+
+/// Starts an async LSP format request before writing `t` to disk on `⌘S`.
+/// Returns `false` if formatting isn't ready/supported (or already pending so a second `⌘S` saves immediately).
+pub fn beginFormatOnSave(s: *AppState, g: *gooey.Window, t: *tabs.Tab) bool {
+    const u = &s.lsp_ui;
+    if (u.format_then_save) {
+        u.format_pending_id = null;
+        u.format_then_save = false;
+        u.format_save_node = tabs.untitled;
+        u.format_save_deadline_ms = 0;
+        lsp_client.cancelRequest(.formatting);
+        return false;
+    }
+    if (t.node == tabs.untitled or t.node >= s.tree.node_count or t.pending != null or t.placeholder.len > 0) return false;
+    if (!s.settings.lsp_enabled or s.lsp.status != .ready or !s.lsp.capabilities.formatting) return false;
+    const ce = tabs.editor(g, t.id()) orelse return false;
+    const ta = &ce.text_area;
+    const path = s.paths[t.node];
+    const id = lsp_client.requestFormatting(s, path, ta.getText(), ta.revision, ce.tab_size, !ce.use_hard_tabs) orelse return false;
+    u.format_pending_id = id;
+    u.format_editor = @intFromPtr(ce);
+    u.format_revision = ta.revision;
+    u.format_then_save = true;
+    u.format_save_node = t.node;
+    u.format_save_deadline_ms = nowMs(g.io) + format_on_save_timeout_ms;
+    g.requestRenderAfter(@intCast(format_on_save_timeout_ms + 20));
+    return true;
+}
+
+fn finishFormatOnSave(s: *AppState, g: *gooey.Window, formatted: bool) void {
+    const u = &s.lsp_ui;
+    const node = u.format_save_node;
+    u.format_then_save = false;
+    u.format_save_node = tabs.untitled;
+    u.format_save_deadline_ms = 0;
+    for (s.tabs.items()) |*t| {
+        if (t.node == node) {
+            if (save.writeRealTab(s, g, t) and formatted) {
+                setNotice(s, g, "Formatted & saved");
+            }
+            return;
+        }
     }
 }
 
@@ -548,6 +603,11 @@ pub fn sync(s: *AppState, g: *gooey.Window) void {
     }
 
     if (s.lsp.status != .ready) {
+        if (u.format_then_save) {
+            u.format_pending_id = null;
+            lsp_client.cancelRequest(.formatting);
+            finishFormatOnSave(s, g, false);
+        }
         if (u.hover_open) closeHover(u);
         if (u.locations_open) u.locations_open = false;
         if (u.actions_open) {
@@ -627,26 +687,46 @@ pub fn sync(s: *AppState, g: *gooey.Window) void {
         };
     }
 
-    // 4. Drain formatting response.
+    // 4. Drain formatting response (manual Shift+Alt+F or async Format on Save).
     if (lsp_client.takeResponse(.formatting)) |resp| {
         var owned = resp;
         defer owned.deinit();
         if (u.format_pending_id) |want| if (owned.request_id == want) {
             u.format_pending_id = null;
+            const then_save = u.format_then_save;
             const edits: []features.TextEdit = features.parseTextEditsResult(alloc, owned.json) catch &.{};
             defer features.freeTextEdits(alloc, edits);
-            if (edits.len == 0) {
-                setNotice(s, g, "Already formatted");
-            } else if (s.editor(g)) |ce| {
-                if (@intFromPtr(ce) == u.format_editor and ce.text_area.revision == u.format_revision) {
-                    if (applyTextEditsToEditor(ce, edits)) {
-                        setNotice(s, g, "Formatted");
-                    } else {
-                        setNotice(s, g, "Already formatted");
+            var changed = false;
+            if (edits.len > 0) {
+                if (s.editor(g)) |ce| {
+                    if (@intFromPtr(ce) == u.format_editor and ce.text_area.revision == u.format_revision) {
+                        changed = applyTextEditsToEditor(ce, edits);
+                        if (changed) s.autocomplete.dismissed_revision = ce.text_area.revision;
                     }
                 }
             }
+            if (then_save) {
+                finishFormatOnSave(s, g, changed);
+            } else {
+                setNotice(s, g, if (changed) "Formatted" else "Already formatted");
+            }
         };
+    }
+
+    // Ensure a pending format-on-save never stalls or loses a save on edit/tab switch/timeout.
+    if (u.format_then_save) {
+        const active_changed = blk: {
+            const ce = s.editor(g) orelse break :blk true;
+            break :blk @intFromPtr(ce) != u.format_editor or ce.text_area.revision != u.format_revision;
+        };
+        if (active_changed or now >= u.format_save_deadline_ms) {
+            u.format_pending_id = null;
+            lsp_client.cancelRequest(.formatting);
+            finishFormatOnSave(s, g, false);
+        } else {
+            const rem: u32 = @intCast(@max(10, u.format_save_deadline_ms - now + 15));
+            g.requestRenderAfter(rem);
+        }
     }
 
     // 5. Drain rename response.
@@ -705,8 +785,12 @@ pub fn sync(s: *AppState, g: *gooey.Window) void {
         }
     }
 
+    if (!s.settings.lsp_hover and u.hover_open and !u.hover_from_keyboard) {
+        closeHover(u);
+    }
+
     // 7. Mouse dwell hover trigger (fires once per rested identifier after 350ms).
-    if (u.mouse_in_editor and s.lsp.status == .ready and s.lsp.capabilities.hover and
+    if (s.settings.lsp_hover and u.mouse_in_editor and s.lsp.status == .ready and s.lsp.capabilities.hover and
         !s.autocomplete.open and !s.problems.open and !s.picker.open and !s.palette.open and !s.find.open and !u.hasModalPopover())
     {
         if (u.mouse_token_start != std.math.maxInt(usize) and u.mouse_hover_sent_token != u.mouse_token_start) {
@@ -850,6 +934,17 @@ fn handleMouseMoved(s: *AppState, g: *gooey.Window, px: f32, py: f32) void {
     u.mouse_x = px;
     u.mouse_y = py;
 
+    if (!s.settings.lsp_hover) {
+        u.mouse_in_editor = false;
+        u.mouse_token_start = std.math.maxInt(usize);
+        u.mouse_hover_sent_token = std.math.maxInt(usize);
+        if (u.hover_open and !u.hover_from_keyboard) {
+            closeHover(u);
+            g.requestRender();
+        }
+        return;
+    }
+
     if (s.autocomplete.open or s.problems.open or s.picker.open or s.palette.open or s.find.open) {
         u.mouse_in_editor = false;
         return;
@@ -877,27 +972,31 @@ fn handleMouseMoved(s: *AppState, g: *gooey.Window, px: f32, py: f32) void {
         return;
     }
 
-    // Immediate diagnostic tooltip when hovering a diagnostic underline or gutter dot.
-    if (diagnosticAtPoint(s, ce, g.resources.text_system, px, py)) |hit| {
-        u.hover_leave_ms = 0;
-        const same_diag = u.hover_open and u.hover_has_diag and
-            hover_diag.line == hit.diag.line and hover_diag.character == hit.diag.character and
-            std.mem.eql(u8, hover_diag.message(), hit.diag.message());
-        if (!same_diag) {
-            hover_diag = hit.diag.*;
-            u.hover_has_diag = true;
-            u.hover_has_doc = false;
-            hover_info.text_len = 0;
-            u.hover_from_keyboard = false;
-            u.hover_anchor_x = hit.anchor_x;
-            u.hover_anchor_end_x = hit.anchor_end_x;
-            u.hover_anchor_top_y = hit.top_y;
-            u.hover_anchor_bottom_y = hit.bottom_y;
-            u.hover_open = true;
-            g.requestRender();
+    // Immediate diagnostic tooltip when hovering a visible diagnostic underline or gutter dot.
+    if (s.settings.lsp_diagnostics) {
+        if (diagnosticAtPoint(s, ce, g.resources.text_system, px, py)) |hit| {
+            u.hover_leave_ms = 0;
+            const same_diag = u.hover_open and u.hover_has_diag and
+                hover_diag.line == hit.diag.line and hover_diag.character == hit.diag.character and
+                std.mem.eql(u8, hover_diag.message(), hit.diag.message());
+            if (!same_diag) {
+                hover_diag = hit.diag.*;
+                u.hover_has_diag = true;
+                u.hover_has_doc = false;
+                hover_info.text_len = 0;
+                u.hover_from_keyboard = false;
+                u.hover_anchor_x = hit.anchor_x;
+                u.hover_anchor_end_x = hit.anchor_end_x;
+                u.hover_anchor_top_y = hit.top_y;
+                u.hover_anchor_bottom_y = hit.bottom_y;
+                u.hover_open = true;
+                g.requestRender();
+            }
+        } else if (u.hover_open and !u.hover_from_keyboard) {
+            // Left the diagnostic/token and outside the card/bridge: dismiss after short grace period.
+            scheduleHoverDismiss(u, g);
         }
     } else if (u.hover_open and !u.hover_from_keyboard) {
-        // Left the diagnostic/token and outside the card/bridge: dismiss after short grace period.
         scheduleHoverDismiss(u, g);
     }
 
@@ -1259,7 +1358,10 @@ pub fn applyWorkspaceEdit(s: *AppState, g: *gooey.Window, we: *const features.Wo
             var tbuf: [std.fs.max_path_bytes]u8 = undefined;
             if (!std.mem.eql(u8, lsp.normalizePath(&tbuf, s.paths[t.node]), canon)) continue;
             if (tabs.editor(g, t.id())) |ce| {
-                if (applyTextEditsToEditor(ce, fe.edits)) touched += 1;
+                if (applyTextEditsToEditor(ce, fe.edits)) {
+                    s.autocomplete.dismissed_revision = ce.text_area.revision;
+                    touched += 1;
+                }
                 handled_in_tab = true;
                 break;
             }

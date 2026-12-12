@@ -78,6 +78,7 @@ pub const Footer = struct {
         const pos = readCursor(s, cx.window());
         const vim_st = vim.currentStatus();
         const lsp_view = s.lsp.statusView();
+        const lsp_enabled = s.settings.lsp_enabled and (lsp_view.server_name.len == 0 or s.settings.lspServerEnabled(lsp_view.server_name));
 
         cx.render(ui.box(.{
             .width = self.width,
@@ -92,7 +93,7 @@ pub const Footer = struct {
             } },
         }, .{
             Left{ .vim_enabled = s.settings.vim_mode, .vim_st = vim_st, .vim_search_open = s.find.open and s.find.vim, .vim_search_back = s.find.backward, .vim_search_query = s.find.query, .pos = pos },
-            Right{ .view = lsp_view, .notice = s.lsp_ui.notice() },
+            Right{ .view = lsp_view, .enabled = lsp_enabled, .notice = s.lsp_ui.notice() },
         }));
     }
 };
@@ -241,6 +242,7 @@ const VimBadge = struct {
 
 const Right = struct {
     view: lsp.StatusView,
+    enabled: bool = true,
     notice: []const u8 = "",
 
     pub fn render(self: @This(), cx: *Cx) void {
@@ -248,7 +250,7 @@ const Right = struct {
         const diag = self.view.diagnostics;
         var lsp_buf: [64]u8 = undefined;
         const lsp_label = formatLspLabel(&lsp_buf, self.view);
-        const enabled = lsp_client.isEnabled();
+        const enabled = self.enabled;
         const beacon_color: Color = switch (self.view.status) {
             .ready => c.syntax.added,
             .starting => c.syntax.number,
