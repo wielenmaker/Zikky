@@ -264,3 +264,15 @@ Files: `src/platform/interface.zig`, `src/platform/macos/window.zig`,
   so non-blocking floating overlays (like a diagnostics canvas or pill) never intercept clicks.
 
 Files: `src/runtime/input.zig`*, `src/layout/position_pass.zig`, `src/context/dispatch.zig`*.
+
+## 18. Reset `PathPipeline` frame offsets on each Metal frame
+
+`Renderer.renderSceneInternal` advanced `text`, `polyline`, `point_cloud`, and `colored_point_cloud`
+each frame via `nextFrame()`, but omitted `path_pipeline_state`. Because `frame_vertex_offset` and
+`frame_index_offset` never reset, every frame with gradient paths appended past the end of slot 0
+and repeatedly doubled its GPU vertex and index buffers without bound.
+
+- Call `path_pipeline_state.nextFrame()` at the start of `Renderer.renderSceneInternal` to reset
+  frame offsets and cycle the triple-buffered slots.
+
+Files: `src/platform/macos/metal/renderer.zig`*.
