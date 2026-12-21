@@ -50,6 +50,37 @@ pub const CoreTextFace = struct {
         };
     }
 
+    /// Load a font by exact PostScript name (e.g., "JetBrainsMonoNFM-Light"),
+    /// returning `error.FontNotFound` when CoreText silently substitutes a
+    /// fallback face such as Helvetica.
+    pub fn initExact(name: []const u8, size: f32) !Self {
+        std.debug.assert(size > 0);
+        std.debug.assert(name.len > 0);
+
+        const cf_name = ct.createCFStringRuntime(name) orelse return error.InvalidFontName;
+        defer ct.release(cf_name);
+
+        const base = ct.CTFontCreateWithName(cf_name, load_size, null) orelse
+            return error.FontNotFound;
+        defer ct.release(base);
+
+        const ps_name = ct.CTFontCopyPostScriptName(base) orelse return error.FontNotFound;
+        defer ct.release(ps_name);
+        var buf: [256]u8 = undefined;
+        if (!ct.CFStringGetCString(ps_name, &buf, buf.len, ct.kCFStringEncodingUTF8)) {
+            return error.FontNotFound;
+        }
+        const actual = std.mem.sliceTo(&buf, 0);
+        if (!std.mem.eql(u8, actual, name)) return error.FontNotFound;
+
+        const font = try resized(base, size);
+
+        return Self{
+            .ct_font = font,
+            .metrics = computeMetrics(font, size),
+        };
+    }
+
     /// Load a font from in-memory font file bytes (e.g. an embedded .ttf).
     pub fn initFromData(data: []const u8, size: f32) !Self {
         std.debug.assert(size > 0);

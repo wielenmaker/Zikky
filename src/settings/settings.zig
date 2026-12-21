@@ -5,6 +5,7 @@ const std = @import("std");
 pub const Settings = struct {
     /// An `editor_font.families` name.
     font: []const u8 = "JetBrains Mono Nerd Font",
+    font_weight: FontWeight = .regular,
     font_size: f32 = 13,
     appearance: Appearance = .system,
     vim_mode: bool = true,
@@ -38,6 +39,17 @@ pub const Settings = struct {
     pub const Shortcut = struct { id: []const u8, keys: []const u8 };
 
     pub const Appearance = enum { system, light, dark };
+
+    pub const FontWeight = enum {
+        thin,
+        extra_light,
+        light,
+        regular,
+        medium,
+        semibold,
+        bold,
+        extra_bold,
+    };
 
     /// The settings shown as toggles.
     pub const Switch = enum {
@@ -159,10 +171,17 @@ test "fine-grained LSP defaults, per-server toggles, and JSON round-trip" {
     try std.testing.expect(parsed.lspServerEnabled("jdtls"));
     try std.testing.expect(!parsed.lspServerEnabled("clangd"));
 
-    // Legacy settings.json without LSP keys loads cleanly with defaults.
+    // Legacy settings.json without LSP or font_weight keys loads cleanly with defaults.
     const legacy = try std.json.parseFromSliceLeaky(Settings, arena, "{\"vim_mode\":false}", .{ .ignore_unknown_fields = true });
     try std.testing.expect(!legacy.vim_mode);
+    try std.testing.expectEqual(Settings.FontWeight.regular, legacy.font_weight);
     try std.testing.expect(legacy.lsp_enabled);
     try std.testing.expect(!legacy.lsp_format_on_save);
     try std.testing.expect(legacy.lspServerEnabled("jdtls"));
+
+    // Font weight round-trips through JSON.
+    s.font_weight = .light;
+    const fw_json = try std.json.Stringify.valueAlloc(arena, s, .{ .whitespace = .indent_2 });
+    const fw_parsed = try std.json.parseFromSliceLeaky(Settings, arena, fw_json, .{ .ignore_unknown_fields = true });
+    try std.testing.expectEqual(Settings.FontWeight.light, fw_parsed.font_weight);
 }

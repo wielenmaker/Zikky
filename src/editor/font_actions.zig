@@ -20,7 +20,7 @@ pub fn zoomReset(s: *AppState, g: *gooey.Window) void {
 }
 
 fn setSize(s: *AppState, g: *gooey.Window, size: f32) void {
-    s.settings.font_size = editor_font.load(g.resources.text_system, s.settings.font, size);
+    s.settings.font_size = editor_font.load(g.resources.text_system, s.settings.font, s.settings.font_weight, size);
     measureCell(s, g);
     settings_actions.save(s, g);
     s.main.requestRender();
@@ -29,9 +29,10 @@ fn setSize(s: *AppState, g: *gooey.Window, size: f32) void {
 /// Loads the editor font, measuring its line height at the default size first.
 pub fn apply(s: *AppState, g: *gooey.Window) void {
     const ts = g.resources.text_system;
-    _ = editor_font.load(ts, s.settings.font, theme.mono_font_size);
+    const loaded = editor_font.load(ts, s.settings.font, s.settings.font_weight, theme.mono_font_size);
     s.line_height = editor_font.lineHeight(ts);
-    s.settings.font_size = editor_font.load(ts, s.settings.font, s.settings.font_size);
+    const target = @min(editor_font.max_size, @max(editor_font.min_size, s.settings.font_size));
+    s.settings.font_size = if (target == loaded) loaded else editor_font.load(ts, s.settings.font, s.settings.font_weight, target);
     measureCell(s, g);
 }
 
@@ -50,6 +51,21 @@ fn showMenu(s: *AppState, g: *gooey.Window) void {
     const mac = gooey.platform.macos;
     const i = mac.menu.popUpSelect(&editor_font.family_names, editor_font.indexOf(s.settings.font)) orelse return;
     s.settings.font = editor_font.families[i].name;
+    apply(s, g);
+    settings_actions.save(s, g);
+    s.main.requestRender();
+    g.requestRender();
+}
+
+/// The font weight control: a menu of weights. Deferred: it runs a nested event loop.
+pub fn pickWeight(_: *AppState, g: *gooey.Window) void {
+    g.deferCommand(showWeightMenu);
+}
+
+fn showWeightMenu(s: *AppState, g: *gooey.Window) void {
+    const mac = gooey.platform.macos;
+    const i = mac.menu.popUpSelect(&editor_font.weight_names, @intFromEnum(s.settings.font_weight)) orelse return;
+    s.settings.font_weight = editor_font.weights[i];
     apply(s, g);
     settings_actions.save(s, g);
     s.main.requestRender();

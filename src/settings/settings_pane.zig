@@ -14,6 +14,7 @@ const Stepper = @import("../ui/stepper.zig").Stepper;
 const ThemeTiles = @import("theme_tiles.zig").ThemeTiles;
 const SettingsPreview = @import("settings_preview.zig").SettingsPreview;
 const FontButton = @import("font_button.zig").FontButton;
+const FontWeightButton = @import("font_button.zig").FontWeightButton;
 const ShortcutField = @import("shortcut_field.zig").ShortcutField;
 const lsp = @import("../lsp/lsp.zig");
 
@@ -184,6 +185,7 @@ const Control = struct {
             .theme, .preview => {},
             .shortcut => |id| cx.render(ShortcutField{ .id = id }),
             .font => cx.render(FontButton{}),
+            .font_weight => cx.render(FontWeightButton{}),
             .toggle => |sw| cx.render(Toggle{ .on = s.settings.get(sw), .on_click = cx.commandWith(sw, settings_actions.flip) }),
             .lsp_server => |idx| blk: {
                 const entry = lsp.servers[idx];

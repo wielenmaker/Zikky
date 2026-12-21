@@ -22,8 +22,9 @@ Lets one window draw with more than its primary face: a code editor in a monospa
 bold UI text.
 
 - `TextSystem.font_id_mono` / `font_id_bold`: extra faces selected per text run by `font_id`.
-- `loadExtraFontData` loads a face from font bytes (embedded fonts); `loadExtraFont` by name.
-  Both clear the glyph cache.
+- `loadExtraFontData` loads a face from font bytes (embedded fonts); `loadExtraFont` by name;
+  `loadExtraFontExact` by exact PostScript name (rejecting CoreText's silent Helvetica fallback).
+  All clear the glyph cache.
 - `ui.TextStyle.weight` semibold and above draws with the bold face.
 - Code editors draw with the mono face.
 - `ui.TextStyle.mono` draws and measures text with the mono face (a terminal grid).

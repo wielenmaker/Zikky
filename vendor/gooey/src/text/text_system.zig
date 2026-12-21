@@ -841,6 +841,18 @@ pub const TextSystem = struct {
         self.setExtraFace(font_id, try PlatformFace.init(name, size));
     }
 
+    /// Load an extra face for `font_id` by exact PostScript name, failing with
+    /// `error.FontNotFound` if the platform substitutes another face.
+    pub fn loadExtraFontExact(self: *Self, font_id: u16, name: []const u8, size: f32) !void {
+        std.debug.assert(font_id >= 1 and font_id <= self.extra_faces.len);
+        std.debug.assert(self.active_font == 0);
+        const face = if (@hasDecl(PlatformFace, "initExact"))
+            try PlatformFace.initExact(name, size)
+        else
+            try PlatformFace.init(name, size);
+        self.setExtraFace(font_id, face);
+    }
+
     fn setExtraFace(self: *Self, font_id: u16, face: PlatformFace) void {
         const slot = &self.extra_faces[font_id - 1];
         if (slot.*) |*f| f.deinit();
