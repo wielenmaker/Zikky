@@ -1,6 +1,6 @@
 const std = @import("std");
 
-/// The oldest macOS Zikky runs on: Zig 0.17's floor. Keep scripts/bundle.sh's
+/// The oldest macOS P0 runs on: Zig 0.17's floor. Keep scripts/bundle.sh's
 /// LSMinimumSystemVersion in step.
 const macos_min: std.SemanticVersion = .{ .major = 15, .minor = 0, .patch = 0 };
 
@@ -15,7 +15,7 @@ pub fn build(b: *std.Build) void {
     const ghostty = b.dependency("ghostty", .{ .target = target, .optimize = optimize });
 
     const exe = b.addExecutable(.{
-        .name = "zikky",
+        .name = "p0",
         .root_module = b.createModule(.{
             .root_source_file = b.path("src/main.zig"),
             .target = target,
@@ -40,8 +40,8 @@ pub fn build(b: *std.Build) void {
     b.installArtifact(exe);
 
     const run = b.addRunArtifact(exe);
-    b.step("run", "Run Zikky").dependOn(&run.step);
+    b.step("run", "Run P0").dependOn(&run.step);
 
     const tests = b.addRunArtifact(b.addTest(.{ .root_module = exe.root_module }));
-    b.step("test", "Run Zikky's tests").dependOn(&tests.step);
+    b.step("test", "Run P0's tests").dependOn(&tests.step);
 }

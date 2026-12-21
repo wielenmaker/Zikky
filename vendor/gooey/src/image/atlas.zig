@@ -197,7 +197,7 @@ pub const ImageAtlas = struct {
         return .{
             .allocator = allocator,
             .io = io,
-            .atlas = try Atlas.initWithSize(allocator, .rgba, INITIAL_ATLAS_SIZE),
+            .atlas = Atlas.initLazy(allocator, .rgba, INITIAL_ATLAS_SIZE),
             .cache = std.AutoHashMap(ImageKey, CachedImage).init(allocator),
             .scale_factor = scale_factor,
         };

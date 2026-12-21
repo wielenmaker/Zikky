@@ -121,20 +121,9 @@ pub const Renderer = struct {
         // Initialize SVG pipeline
         self.svg_pipeline_state = svg_pipeline.SvgPipeline.init(self.allocator, device, @intCast(sample_count)) catch null;
 
-        // Initialize Image pipeline
-        self.image_pipeline_state = image_pipeline.ImagePipeline.init(self.allocator, device, @intCast(sample_count)) catch null;
-
-        // Initialize Path pipeline
-        self.path_pipeline_state = path_pipeline.PathPipeline.init(self.allocator, device, @intCast(sample_count)) catch null;
-
-        // Initialize Polyline pipeline (for efficient chart line rendering)
-        self.polyline_pipeline_state = polyline_pipeline.PolylinePipeline.init(self.allocator, device, @intCast(sample_count)) catch null;
-
-        // Initialize Point Cloud pipeline (for efficient scatter plot rendering)
-        self.point_cloud_pipeline_state = point_cloud_pipeline.PointCloudPipeline.init(self.allocator, device, @intCast(sample_count)) catch null;
-
-        // Initialize Colored Point Cloud pipeline (for per-point colored circles)
-        self.colored_point_cloud_pipeline_state = colored_point_cloud_pipeline.ColoredPointCloudPipeline.init(self.allocator, device, @intCast(sample_count)) catch null;
+        // Image, Path, Polyline, PointCloud, and ColoredPointCloud pipelines are
+        // initialized lazily on first use so apps that never draw them pay zero
+        // shader compilation and GPU buffer memory.
 
         return self;
     }
@@ -265,6 +254,14 @@ pub const Renderer = struct {
     }
 
     pub fn prepareImageAtlas(self: *Self, atlas: *const Atlas) void {
+        if (atlas.size == 0 or atlas.getData().len == 0) return;
+        if (self.image_pipeline_state == null) {
+            self.image_pipeline_state = image_pipeline.ImagePipeline.init(
+                self.allocator,
+                self.device,
+                @intCast(self.sample_count),
+            ) catch null;
+        }
         if (self.image_pipeline_state) |*ip| {
             ip.prepareFrame(atlas);
         }
@@ -310,19 +307,42 @@ pub const Renderer = struct {
     }
 
     fn renderSceneInternal(self: *Self, scene: *const scene_mod.Scene, clear_color: geometry.Color, synchronous: bool) !void {
+        const shadows = scene.getShadows();
+        const quads = scene.getQuads();
+        const glyphs = scene.getGlyphs();
+        const svg_instances = scene.getSvgInstances();
+        const images = scene.getImages();
+        const paths = scene.getPathInstances();
+        const polylines = scene.getPolylines();
+        const point_clouds = scene.getPointClouds();
+        const colored_point_clouds = scene.getColoredPointClouds();
+
+        // Lazily initialize optional pipelines on first frame that uses them
+        if (images.len > 0 and self.image_pipeline_state == null) {
+            self.image_pipeline_state = image_pipeline.ImagePipeline.init(self.allocator, self.device, @intCast(self.sample_count)) catch null;
+        }
+        if (paths.len > 0 and self.path_pipeline_state == null) {
+            self.path_pipeline_state = path_pipeline.PathPipeline.init(self.allocator, self.device, @intCast(self.sample_count)) catch null;
+        }
+        if (polylines.len > 0 and self.polyline_pipeline_state == null) {
+            self.polyline_pipeline_state = polyline_pipeline.PolylinePipeline.init(self.allocator, self.device, @intCast(self.sample_count)) catch null;
+        }
+        if (point_clouds.len > 0 and self.point_cloud_pipeline_state == null) {
+            self.point_cloud_pipeline_state = point_cloud_pipeline.PointCloudPipeline.init(self.allocator, self.device, @intCast(self.sample_count)) catch null;
+        }
+        if (colored_point_clouds.len > 0 and self.colored_point_cloud_pipeline_state == null) {
+            self.colored_point_cloud_pipeline_state = colored_point_cloud_pipeline.ColoredPointCloudPipeline.init(self.allocator, self.device, @intCast(self.sample_count)) catch null;
+        }
+
         if (self.text_pipeline_state) |*tp| tp.nextFrame();
         if (self.path_pipeline_state) |*pp| pp.nextFrame();
         if (self.polyline_pipeline_state) |*plp| plp.nextFrame();
         if (self.point_cloud_pipeline_state) |*pcp| pcp.nextFrame();
         if (self.colored_point_cloud_pipeline_state) |*cpcp| cpcp.nextFrame();
 
-        const shadows = scene.getShadows();
-        const quads = scene.getQuads();
-        const glyphs = scene.getGlyphs();
-        const svg_instances = scene.getSvgInstances();
-        const images = scene.getImages();
-
-        if (shadows.len == 0 and quads.len == 0 and glyphs.len == 0 and svg_instances.len == 0 and images.len == 0) {
+        if (shadows.len == 0 and quads.len == 0 and glyphs.len == 0 and svg_instances.len == 0 and images.len == 0 and
+            paths.len == 0 and polylines.len == 0 and point_clouds.len == 0 and colored_point_clouds.len == 0)
+        {
             self.renderInternal(clear_color, synchronous);
             return;
         }

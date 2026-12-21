@@ -81,12 +81,20 @@ pub const CoreTextFace = struct {
         };
     }
 
-    /// Load a font from in-memory font file bytes (e.g. an embedded .ttf).
+    /// Load a font from static in-memory font file bytes (e.g. an embedded .ttf).
+    /// Uses `CFDataCreateWithBytesNoCopy` with `kCFAllocatorNull` so CoreText
+    /// reads directly from the static bytes without copying them onto the heap.
+    /// `data` must remain valid for the lifetime of the font.
     pub fn initFromData(data: []const u8, size: f32) !Self {
         std.debug.assert(size > 0);
         std.debug.assert(data.len > 0);
 
-        const cf_data = ct.CFDataCreate(null, data.ptr, @intCast(data.len)) orelse return error.FontError;
+        const cf_data = ct.CFDataCreateWithBytesNoCopy(
+            null,
+            data.ptr,
+            @intCast(data.len),
+            ct.kCFAllocatorNull,
+        ) orelse return error.FontError;
         defer ct.release(cf_data);
         const descriptor = ct.CTFontManagerCreateFontDescriptorFromData(cf_data) orelse return error.InvalidFontData;
         defer ct.release(descriptor);

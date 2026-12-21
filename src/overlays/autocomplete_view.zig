@@ -248,7 +248,7 @@ pub const AutocompleteView = struct {
         const col = @min(pref_byte -| row_start, row_content.len);
 
         const pref_w = measureEditorMono(cx.window().resources.text_system, row_content[0..col]);
-        const token_x = ta.bounds.x - ta.scroll_offset_x + pref_w;
+        const token_x = ta.bounds.x - ta.scroll_offset_x + ta.rowIndentX(row) + pref_w;
         const line_top_y = ta.bounds.y + @as(f32, @floatFromInt(row)) * ta.line_height - ta.scroll_offset_y;
         const line_bottom_y = line_top_y + ta.line_height;
 

@@ -355,9 +355,9 @@ fn jdtlsDataDir(a: std.mem.Allocator, io: std.Io, root: []const u8) ![:0]const u
     const key = if (root.len > 0) root else "default";
     const hash = std.hash.Fnv1a_64.hash(key);
     const dir = if (c.getenv("HOME")) |raw_home|
-        try std.fmt.allocPrintSentinel(a, "{s}/.cache/zikky/jdtls/{x:0>16}", .{ std.mem.span(raw_home), hash }, 0)
+        try std.fmt.allocPrintSentinel(a, "{s}/.cache/p0/jdtls/{x:0>16}", .{ std.mem.span(raw_home), hash }, 0)
     else
-        try std.fmt.allocPrintSentinel(a, "/tmp/zikky-jdtls/{x:0>16}", .{hash}, 0);
+        try std.fmt.allocPrintSentinel(a, "/tmp/p0-jdtls/{x:0>16}", .{hash}, 0);
     std.Io.Dir.createDirPath(.cwd(), io, dir) catch {};
     return dir;
 }
@@ -392,7 +392,7 @@ test "resolveCommand locates standard executables and rejects missing ones" {
     const sh = StdioTransport.resolveCommand(&buf, "sh");
     try std.testing.expect(sh != null);
     try std.testing.expect(StdioTransport.commandExists("/bin/sh"));
-    try std.testing.expect(!StdioTransport.commandExists("definitely-not-a-real-lsp-binary-zikky"));
+    try std.testing.expect(!StdioTransport.commandExists("definitely-not-a-real-lsp-binary-p0"));
 }
 
 test "StdioTransport round-trips framed LSP initialize and publishDiagnostics over real child pipes" {
@@ -639,7 +639,7 @@ test "StdioTransport talks cleanly to real clangd when installed" {
 
     var st = lsp.LspState{};
     st.attachTransport(tr.transport());
-    st.syncActiveFile("sample.c", "/tmp/zikky_clangd_test.c");
+    st.syncActiveFile("sample.c", "/tmp/p0_clangd_test.c");
     st.startServer(a, "/tmp");
 
     var wait: usize = 0;
@@ -655,13 +655,13 @@ test "StdioTransport talks cleanly to real clangd when installed" {
     try std.testing.expect(st.capabilities.definition);
 
     const src = "int add_nums(int a, int b) { return a + b; }\nint main(void) { return add_nums(1, 2); }\n";
-    st.didOpen(a, "/tmp/zikky_clangd_test.c", "c", 1, src);
+    st.didOpen(a, "/tmp/p0_clangd_test.c", "c", 1, src);
 
     const hover_id = st.nextRequestId();
     const def_id = st.nextRequestId();
-    const hover_req = try features.encodeHover(a, hover_id, "file:///tmp/zikky_clangd_test.c", .{ .line = 1, .character = 26 });
+    const hover_req = try features.encodeHover(a, hover_id, "file:///tmp/p0_clangd_test.c", .{ .line = 1, .character = 26 });
     defer a.free(hover_req);
-    const def_req = try features.encodeDefinition(a, def_id, "file:///tmp/zikky_clangd_test.c", .{ .line = 1, .character = 26 });
+    const def_req = try features.encodeDefinition(a, def_id, "file:///tmp/p0_clangd_test.c", .{ .line = 1, .character = 26 });
     defer a.free(def_req);
     try std.testing.expect(st.sendRaw(hover_req));
     try std.testing.expect(st.sendRaw(def_req));

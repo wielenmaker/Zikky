@@ -105,7 +105,7 @@ pub const ServerEntry = struct {
     languages: []const u8,
 };
 
-/// All unique language servers Zikky can auto-start, in display order.
+/// All unique language servers P0 can auto-start, in display order.
 pub const servers = [_]ServerEntry{
     .{ .name = zls_spec.name, .languages = "Zig" },
     .{ .name = rust_analyzer_spec.name, .languages = "Rust" },
@@ -565,7 +565,7 @@ pub const LspState = struct {
     }
 };
 
-/// Alias matching Zikky's module naming (`lsp.State` and `lsp.LspState`).
+/// Alias matching P0's module naming (`lsp.State` and `lsp.LspState`).
 pub const State = LspState;
 
 extern "c" fn realpath(path: [*:0]const u8, resolved_path: [*]u8) ?[*:0]u8;

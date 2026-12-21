@@ -2,7 +2,7 @@
 
 `vendor/gooey` is [gooey](https://github.com/duanebester/gooey) at `3f69825` plus the changes
 below; `vendor/gooey.patch` is the full diff. They are grouped as upstream pull requests would
-be: each group stands on its own, lists the files it touches, and says why Zikky needed it.
+be: each group stands on its own, lists the files it touches, and says why P0 needed it.
 Some files carry changes from more than one group (marked *shared*); split those hunks by hand.
 
 Regenerate the patch (upstream clone in `../references-cache/gooey`):
@@ -61,7 +61,9 @@ Files: `src/ui/canvas.zig`, `src/scene/scene.zig`.
 - `highlighter` callback (style and component prop); spans color the text itself
   (`TextAreaState.color_spans`) instead of drawing backgrounds.
 - `TextAreaState.revision` bumps on every buffer change, so derived caches know to rebuild.
-- `soft_wrap`: the line index holds visual rows (`wrap_cols`); cursor, selection, clicks and
+- `soft_wrap`: the line index holds visual rows (`wrap_cols`); continuation rows preserve the
+  logical line's leading indentation (`row_indents`, `rowIndentCols`, `rowIndentX`, capped at
+  half `wrap_cols`) so wrapped code aligns under its first token; cursor, selection, clicks and
   scroll follow them; the gutter numbers text lines (each row's line is kept in the index,
   `row_lines`) and is drawn after rewrapping and after the frame's scroll step
   (`TextAreaState.stepScroll`), so it, the line highlight and the syntax spans move with the text.
@@ -227,7 +229,7 @@ Files: `src/layout/engine.zig`, `src/context/dispatch.zig`, `src/runtime/frame.z
 
 ## 14. Caret glide
 
-The caret jumped to each new position; Zikky can ease it there instead, like Zed or VS Code's
+The caret jumped to each new position; P0 can ease it there instead, like Zed or VS Code's
 smooth caret.
 
 - `TextAreaState.cursor_glide`: the cursor eases out over 80ms from where it was drawn to its
@@ -277,3 +279,21 @@ and repeatedly doubled its GPU vertex and index buffers without bound.
   frame offsets and cycle the triple-buffered slots.
 
 Files: `src/platform/macos/metal/renderer.zig`*.
+
+## 19. Reduce idle RAM footprint
+
+- Lazy `Atlas.initLazy` for `ImageAtlas` + skip empty atlas upload in `ImagePipeline` and
+  `Renderer.prepareImageAtlas` (avoids 4 MB CPU + 4 MB GPU when no images are drawn).
+- Lazily initialize optional Metal pipelines (`Image`, `Path`, `Polyline`, `PointCloud`,
+  `ColoredPointCloud`) and `PathPipeline`'s solid path shader/buffers on first draw.
+- Zero-copy embedded font loading in `CoreTextFace.initFromData` via `CFDataCreateWithBytesNoCopy`
+  with `kCFAllocatorNull` (avoids 2.5 MB heap copies of embedded `.ttf` bytes).
+- Lazy-allocate `EditHistory` on first edit in `TextInputState` and `TextAreaState` (avoids 528 KB
+  per unmodified tab/input).
+- Start `SvgAtlas` at 256×256 (auto-grows on demand) and grow its raster buffer lazily.
+
+Files: `src/text/atlas.zig`, `src/image/atlas.zig`, `src/svg/atlas.zig`,
+`src/platform/macos/metal/renderer.zig`*, `src/platform/macos/metal/image_pipeline.zig`,
+`src/platform/macos/metal/path_pipeline.zig`, `src/text/backends/coretext/bindings.zig`*,
+`src/text/backends/coretext/face.zig`*, `src/widgets/text_input_state.zig`*,
+`src/widgets/text_area_state.zig`*.

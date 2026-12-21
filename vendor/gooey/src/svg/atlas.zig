@@ -98,6 +98,7 @@ pub const SvgAtlas = struct {
 
     const Self = @This();
     const MAX_ICON_SIZE: u32 = 256;
+    const INITIAL_ATLAS_SIZE: u32 = 256;
 
     /// Maximum software rasterizations allowed per frame.
     ///
@@ -110,16 +111,12 @@ pub const SvgAtlas = struct {
     const MAX_RASTERIZATIONS_PER_FRAME: u32 = 4;
 
     pub fn init(allocator: std.mem.Allocator, scale_factor: f64, io: std.Io) !Self {
-        // Buffer for largest possible icon (256x256 RGBA)
-        const buffer_size = MAX_ICON_SIZE * MAX_ICON_SIZE * 4;
-        const render_buffer = try allocator.alloc(u8, buffer_size);
-
         return .{
             .allocator = allocator,
-            .atlas = try Atlas.initWithSize(allocator, .rgba, 512),
+            .atlas = try Atlas.initWithSize(allocator, .rgba, INITIAL_ATLAS_SIZE),
             .cache = std.AutoHashMap(SvgKey, CachedSvg).init(allocator),
-            .render_buffer = render_buffer,
-            .render_buffer_size = MAX_ICON_SIZE,
+            .render_buffer = &.{},
+            .render_buffer_size = 0,
             .scale_factor = scale_factor,
             .io = io,
             .mutex = .init,
@@ -131,7 +128,9 @@ pub const SvgAtlas = struct {
     pub fn deinit(self: *Self) void {
         self.cache.deinit();
         self.atlas.deinit();
-        self.allocator.free(self.render_buffer);
+        if (self.render_buffer.len > 0) {
+            self.allocator.free(self.render_buffer);
+        }
     }
 
     pub fn setScaleFactor(self: *Self, scale: f32) void {
@@ -194,11 +193,21 @@ pub const SvgAtlas = struct {
 
         // Rasterize
         const device_size = key.device_size;
-        if (device_size > self.render_buffer_size) {
+        if (device_size > MAX_ICON_SIZE) {
             return error.IconTooLarge;
         }
+        if (device_size > self.render_buffer_size) {
+            const new_dim: u32 = @min(MAX_ICON_SIZE, @max(64, @as(u32, device_size)));
+            const new_buf = try self.allocator.alloc(u8, new_dim * new_dim * 4);
+            if (self.render_buffer.len > 0) {
+                self.allocator.free(self.render_buffer);
+            }
+            self.render_buffer = new_buf;
+            self.render_buffer_size = new_dim;
+        }
 
-        @memset(self.render_buffer, 0);
+        const clear_bytes = @as(usize, device_size) * @as(usize, device_size) * 4;
+        @memset(self.render_buffer[0..clear_bytes], 0);
 
         // Scale stroke width to device pixels
         const device_stroke_width: f32 = if (stroke_width) |sw|

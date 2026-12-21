@@ -152,9 +152,10 @@ fn paintDiagnostics(ctx: *ui.DrawContext) void {
             const seg_start = if (row == start_row) @min(start_byte -| row_start, content.len) else 0;
             const seg_end = if (row == end_row) @min(end_byte -| row_start, content.len) else content.len;
 
-            const x0_unclipped = gutter_w - ta.scroll_offset_x + measureMono(ts, content[0..seg_start]);
+            const row_x = gutter_w - ta.scroll_offset_x + ta.rowIndentX(row);
+            const x0_unclipped = row_x + measureMono(ts, content[0..seg_start]);
             var x1_unclipped = if (seg_end > seg_start)
-                gutter_w - ta.scroll_offset_x + measureMono(ts, content[0..seg_end])
+                row_x + measureMono(ts, content[0..seg_end])
             else
                 x0_unclipped + paint_state.cell_w;
 

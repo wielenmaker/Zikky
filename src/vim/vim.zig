@@ -331,14 +331,15 @@ const Vim = struct {
     fn rows(self: *Vim, ta: *TextAreaState, i: usize, n: isize) usize {
         const t = ta.getText();
         const r = ta.lineForOffset(i);
-        if (i != self.col_at) self.col = i - ta.lineStartOffset(r);
+        if (i != self.col_at) self.col = (i - ta.lineStartOffset(r)) + ta.rowIndentCols(r);
         const last: isize = @intCast(ta.lineCount() -| 1);
         const to: usize = @intCast(std.math.clamp(@as(isize, @intCast(r)) + n, 0, last));
         const a = ta.lineStartOffset(to);
         var e = ta.lineEndOffset(to);
         // A wrapped row ends where the next begins; stay on this one.
         if (e > a and e < t.len and t[e] != '\n') e = m.prev(t, e);
-        var j = a + @min(self.col, e - a);
+        const target_col = self.col -| ta.rowIndentCols(to);
+        var j = a + @min(target_col, e - a);
         while (j > a and j < t.len and t[j] & 0xc0 == 0x80) j -= 1;
         return j;
     }

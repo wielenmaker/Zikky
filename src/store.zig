@@ -1,4 +1,4 @@
-//! Small JSON files in ~/Library/Application Support/Zikky (settings, session).
+//! Small JSON files in ~/Library/Application Support/P0 (settings, session).
 
 const std = @import("std");
 

@@ -213,7 +213,7 @@ fn build(t: *Session) !void {
             const extra: []const u21 = if (raw.content_tag == .codepoint_grapheme) cell_extra else &.{};
             const selected = if (sel) |r| x >= r[0] and x <= r[1] else false;
             var colors = cellColors(&style, &raw, rs);
-            if (selected) colors.bg = theme.color.primary.withAlpha(0.28);
+            if (selected) colors.bg = theme.color.selection;
             const width: u16 = if (raw.wide == .wide) 2 else 1;
             if (current) |*run| {
                 if (run.selected != selected or !sameLook(run.*, colors, style)) {

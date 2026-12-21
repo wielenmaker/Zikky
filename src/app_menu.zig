@@ -28,15 +28,15 @@ const window = [_]Item{
 
 pub fn install(set: *const Settings) void {
     const app = [_]Item{
-        .{ .title = "About Zikky", .action = "orderFrontStandardAboutPanel:" },
+        .{ .title = "About P0", .action = "orderFrontStandardAboutPanel:" },
         sep,
         bound(set, "Settings…", .settings),
         sep,
-        .{ .title = "Hide Zikky", .key = "h", .action = "hide:" },
+        .{ .title = "Hide P0", .key = "h", .action = "hide:" },
         .{ .title = "Hide Others", .key = "h", .mods = .{ .cmd = true, .alt = true }, .action = "hideOtherApplications:" },
         .{ .title = "Show All", .action = "unhideAllApplications:" },
         sep,
-        .{ .title = "Quit Zikky", .key = "q", .action = "terminate:" },
+        .{ .title = "Quit P0", .key = "q", .action = "terminate:" },
     };
     const file = [_]Item{
         bound(set, "New File", .new_file),
@@ -70,7 +70,7 @@ pub fn install(set: *const Settings) void {
         bound(set, "Actual Size", .zoom_reset),
     };
     menu.setMainMenu(&.{
-        .{ .title = "Zikky", .items = &app },
+        .{ .title = "P0", .items = &app },
         .{ .title = "File", .items = &file },
         .{ .title = "Edit", .items = &edit },
         .{ .title = "View", .items = &view },

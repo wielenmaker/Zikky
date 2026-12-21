@@ -216,8 +216,18 @@ test "enterIn updates CodeEditorState with undo support and soft wrap" {
     _ = editor.handleKey(.z, .{ .cmd = true });
     try std.testing.expectEqualStrings("  call(abc)", editor.getText());
 
-    // Wrapped long line still keeps its logical line's indent.
+    // Wrapped long line still keeps its logical line's indent and hanging-indents continuations.
     editor.text_area.soft_wrap = true;
+    editor.text_area.wrap_cols = 24;
+    editor.text_area.wrap_cell_width = 8;
+    try editor.setText("    boolean x = existing.amount();");
+    try std.testing.expectEqual(@as(usize, 2), editor.text_area.lineCount());
+    try std.testing.expectEqualStrings("    boolean x = ", editor.text_area.lineContent(0));
+    try std.testing.expectEqualStrings("existing.amount();", editor.text_area.lineContent(1));
+    try std.testing.expectEqual(@as(usize, 0), editor.text_area.rowIndentCols(0));
+    try std.testing.expectEqual(@as(usize, 4), editor.text_area.rowIndentCols(1));
+    try std.testing.expectEqual(@as(f32, 32), editor.text_area.rowIndentX(1));
+
     editor.text_area.wrap_cols = 10;
     try editor.setText("    abcdefghijklmno");
     editor.text_area.select(null, 19);

@@ -130,7 +130,7 @@ const Row = struct {
                     .border_color_focused = theme.color.primary,
                     .text_color = theme.color.foreground,
                     .cursor_color = theme.color.primary,
-                    .selection_color = theme.color.primary.withAlpha(0.18),
+                    .selection_color = theme.color.selection,
                     .on_blur_handler = cx.command(rename.cancel),
                 })}),
                 ui.when(!renaming, .{fade_label.FadeLabel{

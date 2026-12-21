@@ -217,7 +217,14 @@ pub extern "c" fn CTFontCreateWithName(
     matrix: ?*const CGAffineTransform,
 ) ?CTFontRef;
 
+pub extern "c" const kCFAllocatorNull: CFAllocatorRef;
 pub extern "c" fn CFDataCreate(allocator: CFAllocatorRef, bytes: [*]const u8, length: CFIndex) ?CFDataRef;
+pub extern "c" fn CFDataCreateWithBytesNoCopy(
+    allocator: CFAllocatorRef,
+    bytes: [*]const u8,
+    length: CFIndex,
+    bytesDeallocator: CFAllocatorRef,
+) ?CFDataRef;
 pub extern "c" fn CTFontManagerCreateFontDescriptorFromData(data: CFDataRef) ?CTFontDescriptorRef;
 
 pub extern "c" fn CTFontCreateWithFontDescriptor(

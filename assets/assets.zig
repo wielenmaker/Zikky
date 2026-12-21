@@ -1,4 +1,4 @@
-//! Files embedded in the Zikky binary.
+//! Files embedded in the P0 binary.
 
 /// JetBrains Mono Nerd Font Mono Regular, the default editor font (font: SIL OFL 1.1, fonts/JetBrainsMono-OFL.txt;
 /// its icon glyphs' licenses: fonts/JetBrainsMonoNerdFont-README.md).

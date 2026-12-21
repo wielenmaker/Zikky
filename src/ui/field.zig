@@ -19,5 +19,6 @@ pub fn bare(id: []const u8, over: anytype) ui.Input {
         .text_color = c.foreground,
         .placeholder_color = c.muted,
         .cursor_color = c.primary,
+        .selection_color = c.selection,
     }, over));
 }

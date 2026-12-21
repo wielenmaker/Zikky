@@ -158,6 +158,8 @@ pub const TextAreaState = struct {
     line_starts: std.ArrayList(usize),
     /// While wrapping, the text line each row belongs to (for line numbers).
     row_lines: std.ArrayList(u32) = .empty,
+    /// While wrapping, leading hanging-indent columns for each row (0 on line starts).
+    row_indents: std.ArrayList(u16) = .empty,
 
     /// Cursor position as byte offset into buffer
     cursor_byte: usize = 0,
@@ -205,6 +207,8 @@ pub const TextAreaState = struct {
     /// Columns per row while wrapping (0 = no wrap). The line index then holds
     /// visual rows, so cursor, selection, clicks and scrolling follow them.
     wrap_cols: usize = 0,
+    /// Measured space width while wrapping, used to convert `row_indents` to points.
+    wrap_cell_width: f32 = 0,
     scroll_offset_y: f32 = 0,
 
     /// Wheel scrolling eases the offset toward these targets over the next
@@ -307,14 +311,22 @@ pub const TextAreaState = struct {
             .buffer = .empty,
             .line_starts = line_starts,
             .preedit_buffer = .empty,
-            .edit_history = EditHistory.create(allocator),
+            .edit_history = null,
         };
+    }
+
+    fn ensureEditHistory(self: *Self) ?*EditHistory {
+        if (self.edit_history == null) {
+            self.edit_history = EditHistory.create(self.allocator);
+        }
+        return self.edit_history;
     }
 
     pub fn deinit(self: *Self) void {
         self.buffer.deinit(self.allocator);
         self.line_starts.deinit(self.allocator);
         self.row_lines.deinit(self.allocator);
+        self.row_indents.deinit(self.allocator);
         self.preedit_buffer.deinit(self.allocator);
         if (self.edit_history) |h| h.destroy(self.allocator);
     }
@@ -396,40 +408,89 @@ pub const TextAreaState = struct {
     // =========================================================================
 
     /// Rebuild the entire line index from scratch. While wrapping, a row
-    /// that reaches `wrap_cols` breaks after its last space, or mid-word if it has none.
+    /// that reaches `wrap_cols` breaks after its last space, or mid-word if it has none,
+    /// and continuation rows inherit the logical line's leading indentation (capped at half `wrap_cols`).
     fn rebuildLineIndex(self: *Self) void {
         self.line_starts.clearRetainingCapacity();
         self.line_starts.append(self.allocator, 0) catch return;
         self.row_lines.clearRetainingCapacity();
+        self.row_indents.clearRetainingCapacity();
         const wrapping = self.wrap_cols > 0;
-        if (wrapping) self.row_lines.append(self.allocator, 0) catch return;
+        if (wrapping) {
+            self.row_lines.append(self.allocator, 0) catch return;
+            self.row_indents.append(self.allocator, 0) catch return;
+        }
 
         const text = self.buffer.items;
+        const max_indent: usize = @min(self.wrap_cols / 2, std.math.maxInt(u16));
         var line: u32 = 0;
         var cols: usize = 0;
+        var indent_cols: usize = 0;
+        var in_leading_ws = true;
+        var row_has_content = false;
         var after_space: ?usize = null;
         var i: usize = 0;
         while (i < text.len) {
             if (text[i] == '\n') {
                 i += 1;
                 cols = 0;
+                indent_cols = 0;
+                in_leading_ws = true;
+                row_has_content = false;
                 after_space = null;
                 line += 1;
                 self.line_starts.append(self.allocator, i) catch return;
-                if (wrapping) self.row_lines.append(self.allocator, line) catch return;
+                if (wrapping) {
+                    self.row_lines.append(self.allocator, line) catch return;
+                    self.row_indents.append(self.allocator, 0) catch return;
+                }
                 continue;
             }
-            if (self.wrap_cols > 0 and cols == self.wrap_cols) {
-                const brk = after_space orelse i;
+            if (wrapping and cols == self.wrap_cols) {
+                const wrap_indent: usize = if (in_leading_ws) 0 else @min(indent_cols, max_indent);
+                var brk = i;
+                var next_cols = wrap_indent;
+                if (after_space) |s| {
+                    const tail = std.unicode.utf8CountCodepoints(text[s..i]) catch i - s;
+                    if (wrap_indent + tail < self.wrap_cols) {
+                        brk = s;
+                        next_cols = wrap_indent + tail;
+                    }
+                }
                 self.line_starts.append(self.allocator, brk) catch return;
                 self.row_lines.append(self.allocator, line) catch return;
-                cols = std.unicode.utf8CountCodepoints(text[brk..i]) catch i - brk;
+                self.row_indents.append(self.allocator, @intCast(wrap_indent)) catch return;
+                cols = next_cols;
+                row_has_content = brk < i;
                 after_space = null;
             }
-            if (text[i] == ' ') after_space = i + 1;
+            if (in_leading_ws) {
+                if (text[i] == ' ' or text[i] == '\t') {
+                    indent_cols += 1;
+                } else {
+                    in_leading_ws = false;
+                    row_has_content = true;
+                }
+            } else if (text[i] == ' ') {
+                if (row_has_content) after_space = i + 1;
+            } else {
+                row_has_content = true;
+            }
             cols += 1;
             i = common.nextCharBoundary(text, i);
         }
+    }
+
+    /// Leading hanging-indent columns for a wrapped continuation row (0 for line starts).
+    pub fn rowIndentCols(self: *const Self, row: usize) usize {
+        if (self.wrap_cols == 0) return 0;
+        if (row < self.row_indents.items.len) return self.row_indents.items[row];
+        return 0;
+    }
+
+    /// Horizontal hanging-indent offset (in points) for a wrapped continuation row.
+    pub fn rowIndentX(self: *const Self, row: usize) f32 {
+        return @as(f32, @floatFromInt(self.rowIndentCols(row))) * self.wrap_cell_width;
     }
 
     /// Whether `row` begins a line of the text, not a wrapped continuation.
@@ -835,7 +896,7 @@ pub const TextAreaState = struct {
         self.updateLineIndexAfterInsert(self.cursor_byte, text);
 
         // Record in history
-        if (self.edit_history) |h| {
+        if (self.ensureEditHistory()) |h| {
             if (had_selection and deleted_len > 0 and deleted_len <= history_mod.MAX_EDIT_BYTES) {
                 // Compound replace edit (single undo step for delete + insert)
                 if (Edit.makeReplace(
@@ -901,7 +962,7 @@ pub const TextAreaState = struct {
 
                     // Record in history before deleting
                     const deleted_text = self.buffer.items[prev..self.cursor_byte];
-                    if (self.edit_history) |h| {
+                    if (self.ensureEditHistory()) |h| {
                         if (deleted_text.len <= history_mod.MAX_EDIT_BYTES) {
                             h.push(Edit.makeDelete(
                                 @intCast(prev),
@@ -942,7 +1003,7 @@ pub const TextAreaState = struct {
 
                     // Record in history before deleting
                     const deleted_text = self.buffer.items[self.cursor_byte..next];
-                    if (self.edit_history) |h| {
+                    if (self.ensureEditHistory()) |h| {
                         if (deleted_text.len <= history_mod.MAX_EDIT_BYTES) {
                             h.push(Edit.makeDelete(
                                 @intCast(self.cursor_byte),
@@ -1113,30 +1174,32 @@ pub const TextAreaState = struct {
         self.resetCursorBlink();
     }
 
-    /// Move cursor up one line, preserving preferred column
+    /// Move cursor up one line, preserving preferred visual column
     fn moveUp(self: *Self) void {
         if (self.cursor_row == 0) return;
 
-        // Initialize preferred column if not set
+        // Initialize preferred column if not set (in visual columns so hanging wrap aligns)
         if (self.preferred_column == null) {
-            self.preferred_column = self.cursor_col;
+            self.preferred_column = self.cursor_col + self.rowIndentCols(self.cursor_row);
         }
 
         self.cursor_row -= 1;
-        self.cursor_byte = self.clampColumnToLine(self.cursor_row, self.preferred_column.?);
+        const target_col = self.preferred_column.? -| self.rowIndentCols(self.cursor_row);
+        self.cursor_byte = self.clampColumnToLine(self.cursor_row, target_col);
         self.cursor_col = self.cursor_byte - self.lineStartOffset(self.cursor_row);
     }
 
-    /// Move cursor down one line, preserving preferred column
+    /// Move cursor down one line, preserving preferred visual column
     fn moveDown(self: *Self) void {
         if (self.cursor_row >= self.lineCount() - 1) return;
 
         if (self.preferred_column == null) {
-            self.preferred_column = self.cursor_col;
+            self.preferred_column = self.cursor_col + self.rowIndentCols(self.cursor_row);
         }
 
         self.cursor_row += 1;
-        self.cursor_byte = self.clampColumnToLine(self.cursor_row, self.preferred_column.?);
+        const target_col = self.preferred_column.? -| self.rowIndentCols(self.cursor_row);
+        self.cursor_byte = self.clampColumnToLine(self.cursor_row, target_col);
         self.cursor_col = self.cursor_byte - self.lineStartOffset(self.cursor_row);
     }
 
@@ -1215,7 +1278,7 @@ pub const TextAreaState = struct {
 
         // Save deleted text for history before removing
         const deleted_text = self.buffer.items[start..end];
-        if (self.edit_history) |h| {
+        if (self.ensureEditHistory()) |h| {
             if (deleted_text.len <= history_mod.MAX_EDIT_BYTES) {
                 h.push(Edit.makeDelete(
                     @intCast(start),
@@ -1600,7 +1663,7 @@ pub const TextAreaState = struct {
             const line_start = self.lineStartOffset(row);
             const cursor_in_line = self.cursor_byte - line_start;
 
-            var pen_x = self.bounds.x - self.scroll_offset_x;
+            var pen_x = self.bounds.x - self.scroll_offset_x + self.rowIndentX(row);
 
             // Text before cursor
             if (cursor_in_line > 0) {
@@ -1666,7 +1729,7 @@ pub const TextAreaState = struct {
         } else {
             // Normal line rendering, split into colored runs
             const line_start = self.lineStartOffset(row);
-            var pen_x = self.bounds.x - self.scroll_offset_x;
+            var pen_x = self.bounds.x - self.scroll_offset_x + self.rowIndentX(row);
             var pos: usize = 0;
             var span_i = self.firstSpanEndingAfter(line_start);
             while (pos < line_content.len) {
@@ -1722,11 +1785,11 @@ pub const TextAreaState = struct {
         const metrics = text_system.getMetrics() orelse return;
 
         // Calculate cursor x position
-        var text_x: f32 = 0;
+        var text_x: f32 = self.rowIndentX(self.cursor_row);
         if (self.cursor_col > 0) {
             const line_content = self.lineContent(self.cursor_row);
             if (self.cursor_col <= line_content.len) {
-                text_x = try self.measureText(text_system, line_content[0..self.cursor_col]);
+                text_x += try self.measureText(text_system, line_content[0..self.cursor_col]);
             }
         }
         const at = self.glideCursor(.{ text_x, @as(f32, @floatFromInt(self.cursor_row)) * self.line_height });
@@ -1831,12 +1894,13 @@ pub const TextAreaState = struct {
             const line_y = self.bounds.y + @as(f32, @floatFromInt(row)) * self.line_height - self.scroll_offset_y;
 
             // Calculate x positions
-            var start_x = self.bounds.x - self.scroll_offset_x;
+            const row_x = self.bounds.x - self.scroll_offset_x + self.rowIndentX(row);
+            var start_x = row_x;
             if (sel_line_start > 0 and sel_line_start <= line_content.len) {
                 start_x += try self.measureText(text_system, line_content[0..sel_line_start]);
             }
 
-            var end_x = self.bounds.x - self.scroll_offset_x;
+            var end_x = row_x;
             if (sel_line_end > 0 and sel_line_end <= line_content.len) {
                 end_x += try self.measureText(text_system, line_content[0..sel_line_end]);
             } else if (sel_line_end > line_content.len) {
@@ -1883,12 +1947,12 @@ pub const TextAreaState = struct {
 
         // Calculate which column was clicked using text measurement
         const line_content = self.lineContent(clamped_row);
-        const line_start_x = self.bounds.x - self.scroll_offset_x;
+        const line_start_x = self.bounds.x - self.scroll_offset_x + self.rowIndentX(clamped_row);
         const click_offset_x = click_x - line_start_x;
 
         // Binary search for the closest character position
         var best_col: usize = 0;
-        var best_distance: f32 = click_offset_x; // Distance if cursor at position 0
+        var best_distance: f32 = @abs(click_offset_x); // Distance if cursor at position 0
 
         // Check each character position to find the closest one
         var col: usize = 0;
@@ -1944,13 +2008,16 @@ pub const TextAreaState = struct {
     /// fit. Columns come from the width of "0", so wrapping assumes a monospace font.
     pub fn updateWrap(self: *Self, text_system: *TextSystem) !void {
         var cols: usize = 0;
+        var space_width: f32 = 0;
         if (self.soft_wrap) {
             const char_width = try self.measureText(text_system, "0");
+            space_width = try self.measureText(text_system, " ");
             // Always leave the scrollbar's lane, so wrapping can't toggle it and rewrap.
             const bar = &self.scrollbar_style;
             const lane = if (bar.show_vertical) bar.scrollbar_size + bar.scrollbar_padding * 2 else scroll_margin_x;
             if (char_width > 0) cols = @max(1, @as(usize, @intFromFloat(@max(0, self.bounds.width - lane) / char_width)));
         }
+        self.wrap_cell_width = space_width;
         if (cols == self.wrap_cols) return;
         self.wrap_cols = cols;
         self.rebuildLineIndex();
@@ -1962,12 +2029,12 @@ pub const TextAreaState = struct {
     /// moved) and the scroll offset within the content horizontally.
     fn updateScrollX(self: *Self, text_system: *TextSystem, first: usize, last: usize) !void {
         var widest: f32 = 0;
-        for (first..last) |row| widest = @max(widest, try self.measureText(text_system, self.lineContent(row)));
+        for (first..last) |row| widest = @max(widest, self.rowIndentX(row) + try self.measureText(text_system, self.lineContent(row)));
         self.content_width = widest;
         if (self.reveal_cursor_x) {
             self.reveal_cursor_x = false;
             const line = self.lineContent(self.cursor_row);
-            const x = try self.measureText(text_system, line[0..@min(self.cursor_col, line.len)]);
+            const x = self.rowIndentX(self.cursor_row) + try self.measureText(text_system, line[0..@min(self.cursor_col, line.len)]);
             if (x < self.scroll_offset_x) self.scroll_offset_x = x;
             if (x + scroll_margin_x > self.scroll_offset_x + self.bounds.width) self.scroll_offset_x = x + scroll_margin_x - self.bounds.width;
         }
@@ -2122,6 +2189,45 @@ test "TextAreaState soft wrap rows" {
     try std.testing.expect(!ta.isLineStart(1));
     try std.testing.expect(ta.isLineStart(2));
     try std.testing.expectEqual(@as(usize, 1), ta.textLine(3));
+}
+
+test "TextAreaState soft wrap preserves leading indentation on continuations" {
+    const allocator = std.testing.allocator;
+    var ta = TextAreaState.init(allocator, .{ .x = 0, .y = 0, .width = 300, .height = 200 });
+    defer ta.deinit();
+
+    ta.wrap_cols = 24;
+    ta.wrap_cell_width = 8;
+    try ta.setText("    boolean x = existing.amount();\n    boolean y = true;");
+
+    try std.testing.expectEqual(@as(usize, 3), ta.lineCount());
+    try std.testing.expectEqualStrings("    boolean x = ", ta.lineContent(0));
+    try std.testing.expectEqualStrings("existing.amount();", ta.lineContent(1));
+    try std.testing.expectEqualStrings("    boolean y = true;", ta.lineContent(2));
+    try std.testing.expectEqual(@as(usize, 0), ta.rowIndentCols(0));
+    try std.testing.expectEqual(@as(usize, 4), ta.rowIndentCols(1));
+    try std.testing.expectEqual(@as(usize, 0), ta.rowIndentCols(2));
+    try std.testing.expectEqual(@as(f32, 32), ta.rowIndentX(1));
+
+    // Vertical cursor movement preserves visual column across hanging-indented rows.
+    ta.select(null, 4); // 'b' of `boolean` on row 0 (visual col 4)
+    ta.moveDown();
+    try std.testing.expectEqual(@as(usize, 1), ta.cursor_row);
+    try std.testing.expectEqual(@as(usize, 0), ta.cursor_col); // 'e' of `existing` (visual col 4)
+    ta.moveDown();
+    try std.testing.expectEqual(@as(usize, 2), ta.cursor_row);
+    try std.testing.expectEqual(@as(usize, 4), ta.cursor_col); // 'b' of `boolean` on row 2 (visual col 4)
+    ta.moveUp();
+    try std.testing.expectEqual(@as(usize, 1), ta.cursor_row);
+    try std.testing.expectEqual(@as(usize, 0), ta.cursor_col);
+
+    // Deep indentation caps at half `wrap_cols` and never splits inside leading whitespace.
+    ta.wrap_cols = 12;
+    try ta.setText("        abcdefghij");
+    try std.testing.expectEqual(@as(usize, 2), ta.lineCount());
+    try std.testing.expectEqualStrings("        abcd", ta.lineContent(0));
+    try std.testing.expectEqualStrings("efghij", ta.lineContent(1));
+    try std.testing.expectEqual(@as(usize, 6), ta.rowIndentCols(1));
 }
 
 test "TextAreaState line content" {
