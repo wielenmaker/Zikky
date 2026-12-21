@@ -50,7 +50,7 @@ fn onInit(cx: *Cx, s: *AppState) void {
     lsp_client.init(cx.window());
     shortcuts.apply(s, cx.window());
     settings_actions.applyVim(s, cx.window());
-    cx.window().platform_window.?.autosaveFrame("Zikky");
+    cx.window().platform_window.?.autosaveFrame("P0");
     workspace.load(s, cx.window().io);
     if (s.noFolder()) workspace.untitled(s, cx.window());
     if (last) |ses| session.restore(s, cx.window(), ses);
@@ -167,7 +167,7 @@ test {
     _ = @import("tree/watch.zig");
 }
 
-/// `zikky [folder]` opens `folder`; without one, the last session's folder
+/// `p0 [folder]` opens `folder`; without one, the last session's folder
 /// (if restoring is on), else the current directory, or from the app bundle
 /// none: just the editor, with an Untitled tab.
 pub fn main(init: std.process.Init) !void {
@@ -180,7 +180,7 @@ pub fn main(init: std.process.Init) !void {
     if (init.environ_map.get("HOME")) |home| if (bundled) std.process.setCurrentPath(init.io, home) catch {};
     if (bundled) state.root = "";
     if (args.len > 1) state.root = args[1];
-    if (init.environ_map.get("HOME")) |home| store.dir = try std.fs.path.join(state.arena, &.{ home, "Library/Application Support/Zikky" });
+    if (init.environ_map.get("HOME")) |home| store.dir = try std.fs.path.join(state.arena, &.{ home, "Library/Application Support/P0" });
     state.settings = store.load(Settings, state.arena, init.io, Settings.file);
     const ses = store.load(session.Session, state.arena, init.io, session.Session.file_name);
     if (args.len == 1 and state.settings.restore_session and ses.folder.len > 0 and exists(init.io, ses.folder)) {

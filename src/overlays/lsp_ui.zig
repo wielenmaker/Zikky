@@ -1435,7 +1435,7 @@ pub fn cursorAnchor(ce: *CodeEditorState, ts: *TextSystem, byte_off: usize) Anch
     const x_off = measureEditorMono(ts, content[0..col]);
     const top_y = ta.bounds.y + @as(f32, @floatFromInt(row)) * ta.line_height - ta.scroll_offset_y;
     return .{
-        .x = ta.bounds.x - ta.scroll_offset_x + x_off,
+        .x = ta.bounds.x - ta.scroll_offset_x + ta.rowIndentX(row) + x_off,
         .top_y = top_y,
         .bottom_y = top_y + ta.line_height,
     };
@@ -1454,7 +1454,7 @@ pub fn byteOffsetAtPoint(ce: *CodeEditorState, ts: *TextSystem, px: f32, py: f32
     if (row >= ta.lineCount()) return null;
 
     const content = ta.lineContent(row);
-    const target_x = px - (ta.bounds.x - ta.scroll_offset_x);
+    const target_x = px - (ta.bounds.x - ta.scroll_offset_x + ta.rowIndentX(row));
     if (target_x < 0) return null;
 
     ts.useFont(TextSystem.font_id_mono);
@@ -1528,9 +1528,10 @@ fn diagnosticAtPoint(s: *const AppState, ce: *CodeEditorState, ts: *TextSystem, 
         const seg_start = if (row == start_row) @min(start_byte -| row_start, content.len) else 0;
         const seg_end = if (row == end_row) @min(end_byte -| row_start, content.len) else content.len;
 
-        const x0 = ta.bounds.x - ta.scroll_offset_x + measureEditorMono(ts, content[0..seg_start]);
+        const row_x = ta.bounds.x - ta.scroll_offset_x + ta.rowIndentX(row);
+        const x0 = row_x + measureEditorMono(ts, content[0..seg_start]);
         const raw_x1 = if (seg_end > seg_start)
-            ta.bounds.x - ta.scroll_offset_x + measureEditorMono(ts, content[0..seg_end])
+            row_x + measureEditorMono(ts, content[0..seg_end])
         else
             x0 + @max(8, s.cell_w);
         const x1 = @max(raw_x1, x0 + @max(8, s.cell_w));

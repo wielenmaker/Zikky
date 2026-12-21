@@ -9,7 +9,7 @@ const lsp = @import("../lsp/lsp.zig");
 
 const Color = gooey.Color;
 
-pub const Control = union(enum) { toggle: Switch, lsp_server: u8, font, font_size, exclude, theme, preview, shortcut: shortcuts.Id };
+pub const Control = union(enum) { toggle: Switch, lsp_server: u8, font, font_weight, font_size, exclude, theme, preview, shortcut: shortcuts.Id };
 
 pub const Row = struct { label: []const u8, control: Control };
 /// An empty title shows the group alone; `requires` hides the section while that switch is off.
@@ -47,6 +47,7 @@ pub const panes = [_]Pane{
         .{ .title = "", .rows = &.{.{ .label = "Light Dark System", .control = .preview }} },
         .{ .title = "Text", .rows = &.{
             .{ .label = "Font", .control = .font },
+            .{ .label = "Font weight", .control = .font_weight },
             .{ .label = "Font size", .control = .font_size },
         } },
     } },
@@ -119,4 +120,5 @@ test "LSP pane matches feature labels and server binary names" {
     try std.testing.expect(lsp_pane.matches("Format on save"));
     try std.testing.expect(lsp_pane.matches("Hover"));
     try std.testing.expect(!lsp_pane.matches("vim mode"));
+    try std.testing.expect(panes[0].matches("Font weight"));
 }

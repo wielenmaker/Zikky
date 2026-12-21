@@ -73,6 +73,8 @@ pub const Atlas = struct {
     size: u32,
     /// Pixel format
     format: Format,
+    /// Size to allocate on first reserve() when initialized lazily (`size == 0`)
+    lazy_initial_size: u32 = INITIAL_SIZE,
     /// Skyline nodes for bin packing (fixed capacity)
     nodes: [MAX_SKYLINE_NODES]SkylineNode,
     /// Number of active skyline nodes
@@ -105,6 +107,37 @@ pub const Atlas = struct {
         return initWithSize(allocator, format, INITIAL_SIZE);
     }
 
+    /// Initialize an empty atlas whose pixel buffer is allocated on first `reserve()`.
+    /// Avoids paying multi-MB upfront RAM when a subsystem (e.g. `ImageAtlas`) is unused.
+    pub fn initLazy(allocator: std.mem.Allocator, format: Format, initial_size: u32) Self {
+        std.debug.assert(initial_size >= 64);
+        std.debug.assert(initial_size <= MAX_SIZE);
+
+        return .{
+            .allocator = allocator,
+            .data = &.{},
+            .size = 0,
+            .format = format,
+            .lazy_initial_size = initial_size,
+            .nodes = undefined,
+            .node_count = 0,
+            .generation = 0,
+            .padding = 1,
+        };
+    }
+
+    fn ensureAllocated(self: *Self) !void {
+        if (self.data.len > 0) return;
+        const size = self.lazy_initial_size;
+        const bytes_per_pixel = self.format.bytesPerPixel();
+        const data = try self.allocator.alloc(u8, size * size * bytes_per_pixel);
+        @memset(data, 0);
+        self.data = data;
+        self.size = size;
+        self.nodes[0] = .{ .x = 0, .y = 0, .width = @intCast(size) };
+        self.node_count = 1;
+    }
+
     pub fn initWithSize(allocator: std.mem.Allocator, format: Format, size: u32) !Self {
         std.debug.assert(size >= 64); // Minimum reasonable atlas size
         std.debug.assert(size <= MAX_SIZE);
@@ -135,13 +168,16 @@ pub const Atlas = struct {
     }
 
     pub fn deinit(self: *Self) void {
-        self.allocator.free(self.data);
+        if (self.data.len > 0) {
+            self.allocator.free(self.data);
+        }
         self.* = undefined;
     }
 
     /// Reserve space for a glyph, returns region or null if no space
     pub fn reserve(self: *Self, width: u32, height: u32) !?Region {
         if (width == 0 or height == 0) return null;
+        try self.ensureAllocated();
 
         std.debug.assert(width <= self.size);
         std.debug.assert(height <= self.size);
@@ -325,6 +361,10 @@ pub const Atlas = struct {
 
     /// Grow the atlas to a larger size (preserves existing data)
     pub fn grow(self: *Self) !void {
+        if (self.size == 0) {
+            try self.ensureAllocated();
+            return;
+        }
         const new_size = self.size * 2;
         if (new_size > MAX_SIZE) return error.AtlasFull;
 
@@ -374,6 +414,7 @@ pub const Atlas = struct {
 
     /// Clear the atlas and reset packing
     pub fn clear(self: *Self) void {
+        if (self.data.len == 0) return;
         @memset(self.data, 0);
 
         // Reset to single node spanning entire width

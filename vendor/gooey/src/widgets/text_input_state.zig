@@ -199,8 +199,15 @@ pub const TextInputState = struct {
             .style = .{},
             .buffer = .empty,
             .preedit_buffer = .empty,
-            .edit_history = EditHistory.create(allocator),
+            .edit_history = null,
         };
+    }
+
+    fn ensureEditHistory(self: *Self) ?*EditHistory {
+        if (self.edit_history == null) {
+            self.edit_history = EditHistory.create(self.allocator);
+        }
+        return self.edit_history;
     }
 
     pub fn deinit(self: *Self) void {
@@ -371,7 +378,7 @@ pub const TextInputState = struct {
         try self.buffer.insertSlice(self.allocator, self.cursor_byte, text);
 
         // Record in history
-        if (self.edit_history) |h| {
+        if (self.ensureEditHistory()) |h| {
             if (had_selection and deleted_len > 0 and deleted_len <= history_mod.MAX_EDIT_BYTES) {
                 // Compound replace edit (single undo step for delete + insert)
                 if (Edit.makeReplace(
@@ -459,7 +466,7 @@ pub const TextInputState = struct {
 
                     // Record in history before deleting
                     const deleted_text = self.buffer.items[prev..self.cursor_byte];
-                    if (self.edit_history) |h| {
+                    if (self.ensureEditHistory()) |h| {
                         if (deleted_text.len <= history_mod.MAX_EDIT_BYTES) {
                             h.push(Edit.makeDelete(
                                 @intCast(prev),
@@ -493,7 +500,7 @@ pub const TextInputState = struct {
 
                     // Record in history before deleting
                     const deleted_text = self.buffer.items[self.cursor_byte..next];
-                    if (self.edit_history) |h| {
+                    if (self.ensureEditHistory()) |h| {
                         if (deleted_text.len <= history_mod.MAX_EDIT_BYTES) {
                             h.push(Edit.makeDelete(
                                 @intCast(self.cursor_byte),
@@ -673,7 +680,7 @@ pub const TextInputState = struct {
 
         // Save deleted text for history before removing
         const deleted_text = self.buffer.items[start..end];
-        if (self.edit_history) |h| {
+        if (self.ensureEditHistory()) |h| {
             if (deleted_text.len <= history_mod.MAX_EDIT_BYTES) {
                 h.push(Edit.makeDelete(
                     @intCast(start),

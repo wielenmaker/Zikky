@@ -1,4 +1,4 @@
-//! The base of Zikky's buttons and rows: a box that takes a click and shows its hover fill while the
+//! The base of P0's buttons and rows: a box that takes a click and shows its hover fill while the
 //! pointer is over it or anything inside it (gooey's `hover_background` only fires over the box
 //! itself, so it died over an icon, which is a box of its own).
 

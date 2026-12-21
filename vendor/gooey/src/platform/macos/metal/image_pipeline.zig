@@ -385,6 +385,11 @@ pub const ImagePipeline = struct {
     fn updateAtlasTexture(self: *ImagePipeline, atlas: *const Atlas) void {
         self.current_atlas = atlas;
 
+        // Skip allocating/uploading a GPU texture while the lazy atlas is empty
+        if (atlas.size == 0 or atlas.getData().len == 0) {
+            return;
+        }
+
         // Check if we need to update
         if (self.atlas_texture != null and self.atlas_generation == atlas.generation) {
             return;

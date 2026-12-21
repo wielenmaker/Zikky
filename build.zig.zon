@@ -1,5 +1,5 @@
 .{
-    .name = .zikky,
+    .name = .p0,
     .version = "0.0.3",
     .dependencies = .{
         .gooey = .{ .path = "vendor/gooey" },
@@ -10,5 +10,5 @@
     },
     .minimum_zig_version = "0.17.0",
     .paths = .{""},
-    .fingerprint = 0xd83ce8cf38d6defd,
+    .fingerprint = 0x483f5ba514af6569,
 }

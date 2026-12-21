@@ -391,8 +391,9 @@ const ClipBatch = struct {
 
 pub const PathPipeline = struct {
     device: objc.Object,
+    sample_count: u32,
     pipeline_state: objc.Object,
-    solid_pipeline_state: objc.Object, // Phase 2: separate pipeline for solid color paths
+    solid_pipeline_state: ?objc.Object, // Phase 2: lazily created on first solid path draw
 
     // Triple-buffered vertex/index buffers for mesh data
     vertex_buffers: [FRAME_COUNT]objc.Object,
@@ -406,9 +407,9 @@ pub const PathPipeline = struct {
     frame_vertex_offset: usize,
     frame_index_offset: usize,
 
-    // Phase 2: Triple-buffered solid vertex/index buffers (larger capacity, 32-byte vertices)
-    solid_vertex_buffers: [FRAME_COUNT]objc.Object,
-    solid_index_buffers: [FRAME_COUNT]objc.Object,
+    // Phase 2: Triple-buffered solid vertex/index buffers (lazily allocated on first solid draw)
+    solid_vertex_buffers: ?[FRAME_COUNT]objc.Object,
+    solid_index_buffers: ?[FRAME_COUNT]objc.Object,
 
     allocator: std.mem.Allocator,
 
@@ -416,7 +417,6 @@ pub const PathPipeline = struct {
 
     pub fn init(allocator: std.mem.Allocator, device: objc.Object, sample_count: u32) !Self {
         const pipeline_state = try createPipeline(device, sample_count);
-        const solid_pipeline_state = try createSolidPipeline(device, sample_count);
 
         // Allocate vertex, index, and gradient buffers (triple-buffered)
         var vertex_buffers: [FRAME_COUNT]objc.Object = undefined;
@@ -425,16 +425,8 @@ pub const PathPipeline = struct {
         var vertex_capacities: [FRAME_COUNT]usize = undefined;
         var index_capacities: [FRAME_COUNT]usize = undefined;
 
-        // Phase 2: Solid path buffers (static allocation per CLAUDE.md)
-        var solid_vertex_buffers: [FRAME_COUNT]objc.Object = undefined;
-        var solid_index_buffers: [FRAME_COUNT]objc.Object = undefined;
-
         const vertex_size = INITIAL_VERTEX_CAPACITY * @sizeOf(PathVertex);
         const index_size = INITIAL_INDEX_CAPACITY * @sizeOf(u32);
-
-        // Phase 2: Static allocation for solid path buffers
-        const solid_vertex_size = MAX_SOLID_BATCH_VERTICES * @sizeOf(SolidPathVertex);
-        const solid_index_size = MAX_SOLID_BATCH_INDICES * @sizeOf(u32);
 
         for (0..FRAME_COUNT) |i| {
             // Vertex buffer
@@ -459,26 +451,13 @@ pub const PathPipeline = struct {
                 @as(c_ulong, @bitCast(mtl.MTLResourceOptions.storage_shared)),
             }) orelse return error.BufferCreationFailed;
             gradient_buffers[i] = objc.Object.fromId(gbuf_ptr);
-
-            // Phase 2: Solid vertex buffer (32-byte vertices, static capacity)
-            const svbuf_ptr = device.msgSend(?*anyopaque, "newBufferWithLength:options:", .{
-                @as(c_ulong, solid_vertex_size),
-                @as(c_ulong, @bitCast(mtl.MTLResourceOptions.storage_shared)),
-            }) orelse return error.BufferCreationFailed;
-            solid_vertex_buffers[i] = objc.Object.fromId(svbuf_ptr);
-
-            // Phase 2: Solid index buffer
-            const sibuf_ptr = device.msgSend(?*anyopaque, "newBufferWithLength:options:", .{
-                @as(c_ulong, solid_index_size),
-                @as(c_ulong, @bitCast(mtl.MTLResourceOptions.storage_shared)),
-            }) orelse return error.BufferCreationFailed;
-            solid_index_buffers[i] = objc.Object.fromId(sibuf_ptr);
         }
 
         return .{
             .device = device,
+            .sample_count = sample_count,
             .pipeline_state = pipeline_state,
-            .solid_pipeline_state = solid_pipeline_state,
+            .solid_pipeline_state = null,
             .vertex_buffers = vertex_buffers,
             .index_buffers = index_buffers,
             .gradient_buffers = gradient_buffers,
@@ -487,20 +466,76 @@ pub const PathPipeline = struct {
             .frame_index = 0,
             .frame_vertex_offset = 0,
             .frame_index_offset = 0,
-            .solid_vertex_buffers = solid_vertex_buffers,
-            .solid_index_buffers = solid_index_buffers,
+            .solid_vertex_buffers = null,
+            .solid_index_buffers = null,
             .allocator = allocator,
         };
     }
 
+    fn ensureSolidResources(self: *Self) bool {
+        if (self.solid_pipeline_state != null and self.solid_vertex_buffers != null and self.solid_index_buffers != null) {
+            return true;
+        }
+        const solid_pipeline_state = createSolidPipeline(self.device, self.sample_count) catch return false;
+
+        var solid_vertex_buffers: [FRAME_COUNT]objc.Object = undefined;
+        var solid_index_buffers: [FRAME_COUNT]objc.Object = undefined;
+        const solid_vertex_size = MAX_SOLID_BATCH_VERTICES * @sizeOf(SolidPathVertex);
+        const solid_index_size = MAX_SOLID_BATCH_INDICES * @sizeOf(u32);
+
+        var allocated: usize = 0;
+        errdefer {
+            solid_pipeline_state.release();
+            for (0..allocated) |j| {
+                solid_vertex_buffers[j].release();
+                solid_index_buffers[j].release();
+            }
+        }
+
+        for (0..FRAME_COUNT) |i| {
+            const svbuf_ptr = self.device.msgSend(?*anyopaque, "newBufferWithLength:options:", .{
+                @as(c_ulong, solid_vertex_size),
+                @as(c_ulong, @bitCast(mtl.MTLResourceOptions.storage_shared)),
+            }) orelse {
+                solid_pipeline_state.release();
+                for (0..allocated) |j| {
+                    solid_vertex_buffers[j].release();
+                    solid_index_buffers[j].release();
+                }
+                return false;
+            };
+            solid_vertex_buffers[i] = objc.Object.fromId(svbuf_ptr);
+
+            const sibuf_ptr = self.device.msgSend(?*anyopaque, "newBufferWithLength:options:", .{
+                @as(c_ulong, solid_index_size),
+                @as(c_ulong, @bitCast(mtl.MTLResourceOptions.storage_shared)),
+            }) orelse {
+                solid_vertex_buffers[i].release();
+                solid_pipeline_state.release();
+                for (0..allocated) |j| {
+                    solid_vertex_buffers[j].release();
+                    solid_index_buffers[j].release();
+                }
+                return false;
+            };
+            solid_index_buffers[i] = objc.Object.fromId(sibuf_ptr);
+            allocated += 1;
+        }
+
+        self.solid_pipeline_state = solid_pipeline_state;
+        self.solid_vertex_buffers = solid_vertex_buffers;
+        self.solid_index_buffers = solid_index_buffers;
+        return true;
+    }
+
     pub fn deinit(self: *Self) void {
         self.pipeline_state.release();
-        self.solid_pipeline_state.release();
+        if (self.solid_pipeline_state) |sp| sp.release();
         for (&self.vertex_buffers) |buf| buf.release();
         for (&self.index_buffers) |buf| buf.release();
         for (&self.gradient_buffers) |buf| buf.release();
-        for (&self.solid_vertex_buffers) |buf| buf.release();
-        for (&self.solid_index_buffers) |buf| buf.release();
+        if (self.solid_vertex_buffers) |*bufs| for (bufs) |buf| buf.release();
+        if (self.solid_index_buffers) |*bufs| for (bufs) |buf| buf.release();
     }
 
     /// Advance to next frame (call at frame start)
@@ -1033,6 +1068,12 @@ pub const PathPipeline = struct {
 
         if (total_vertices == 0 or total_indices == 0) return;
 
+        // Lazily compile solid shader and allocate solid buffers on first use
+        if (!self.ensureSolidResources()) return;
+        const solid_pipeline = self.solid_pipeline_state.?;
+        const solid_vbufs = &(self.solid_vertex_buffers.?);
+        const solid_ibufs = &(self.solid_index_buffers.?);
+
         // Assertions per CLAUDE.md: validate buffer capacity
         std.debug.assert(total_vertices <= MAX_SOLID_BATCH_VERTICES);
         std.debug.assert(total_indices <= MAX_SOLID_BATCH_INDICES);
@@ -1040,9 +1081,9 @@ pub const PathPipeline = struct {
         // =====================================================================
         // Phase 2: Bake transforms and colors into vertices
         // =====================================================================
-        const vbuf_ptr = self.solid_vertex_buffers[idx].msgSend(*anyopaque, "contents", .{});
+        const vbuf_ptr = solid_vbufs[idx].msgSend(*anyopaque, "contents", .{});
         const vertices_dest: [*]SolidPathVertex = @ptrCast(@alignCast(vbuf_ptr));
-        const ibuf_ptr = self.solid_index_buffers[idx].msgSend(*anyopaque, "contents", .{});
+        const ibuf_ptr = solid_ibufs[idx].msgSend(*anyopaque, "contents", .{});
         const indices_dest: [*]u32 = @ptrCast(@alignCast(ibuf_ptr));
 
         var vertex_offset: u32 = 0;
@@ -1089,11 +1130,11 @@ pub const PathPipeline = struct {
         // =====================================================================
         // Phase 3: Bind solid pipeline and issue SINGLE draw call
         // =====================================================================
-        encoder.msgSend(void, "setRenderPipelineState:", .{self.solid_pipeline_state.value});
+        encoder.msgSend(void, "setRenderPipelineState:", .{solid_pipeline.value});
 
         // Set solid vertex buffer (32-byte vertices with baked transforms/colors)
         encoder.msgSend(void, "setVertexBuffer:offset:atIndex:", .{
-            self.solid_vertex_buffers[idx].value,
+            solid_vbufs[idx].value,
             @as(c_ulong, 0),
             @as(c_ulong, 0),
         });
@@ -1123,7 +1164,7 @@ pub const PathPipeline = struct {
             @backingInt(mtl.MTLPrimitiveType.triangle),
             @as(c_ulong, index_offset), // Total indices written
             @backingInt(mtl.MTLIndexType.uint32),
-            self.solid_index_buffers[idx].value,
+            solid_ibufs[idx].value,
             @as(c_ulong, 0),
         });
     }

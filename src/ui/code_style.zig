@@ -33,6 +33,6 @@ pub fn editor(over: anytype) CodeEditor {
         .line_number_color = quiet,
         .current_line_number_color = quiet,
         .cursor_color = Color.transparent,
-        .selection_color = c.primary.withAlpha(0.18),
+        .selection_color = c.selection,
     }, over);
 }

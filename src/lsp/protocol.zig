@@ -246,7 +246,7 @@ pub fn encodeInitialize(allocator: std.mem.Allocator, id: u64, root_uri: ?[]cons
             .processId = @as(?i32, null),
             .rootUri = root_uri,
             .workspaceFolders = workspace_folders,
-            .clientInfo = .{ .name = "Zikky", .version = "0.0.4" },
+            .clientInfo = .{ .name = "P0", .version = "0.0.4" },
             .capabilities = .{
                 .workspace = .{
                     .workspaceFolders = true,

@@ -128,6 +128,13 @@ pub extern "c" fn CFStringGetCharacters(
     buffer: [*]UniChar,
 ) void;
 
+pub extern "c" fn CFStringGetCString(
+    theString: CFStringRef,
+    buffer: [*]u8,
+    bufferSize: CFIndex,
+    encoding: u32,
+) bool;
+
 pub const kCFStringEncodingUTF8: u32 = 0x08000100;
 
 pub const CFRange = extern struct {
@@ -210,7 +217,14 @@ pub extern "c" fn CTFontCreateWithName(
     matrix: ?*const CGAffineTransform,
 ) ?CTFontRef;
 
+pub extern "c" const kCFAllocatorNull: CFAllocatorRef;
 pub extern "c" fn CFDataCreate(allocator: CFAllocatorRef, bytes: [*]const u8, length: CFIndex) ?CFDataRef;
+pub extern "c" fn CFDataCreateWithBytesNoCopy(
+    allocator: CFAllocatorRef,
+    bytes: [*]const u8,
+    length: CFIndex,
+    bytesDeallocator: CFAllocatorRef,
+) ?CFDataRef;
 pub extern "c" fn CTFontManagerCreateFontDescriptorFromData(data: CFDataRef) ?CTFontDescriptorRef;
 
 pub extern "c" fn CTFontCreateWithFontDescriptor(
@@ -218,6 +232,8 @@ pub extern "c" fn CTFontCreateWithFontDescriptor(
     size: CGFloat,
     matrix: ?*const CGAffineTransform,
 ) ?CTFontRef;
+
+pub extern "c" fn CTFontCopyPostScriptName(font: CTFontRef) ?CFStringRef;
 
 // Font metrics
 pub extern "c" fn CTFontGetAscent(font: CTFontRef) CGFloat;

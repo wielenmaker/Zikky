@@ -1,10 +1,10 @@
-# Zikky
+# P0
 
 A small native code editor for macOS, written in Zig on gooey (https://github.com/duanebester/gooey). 
 
 DISCLAIMER: This project is for experimental purpose only.
 
-![Zikky](docs/screenshot.png)
+![P0](docs/screenshot.png)
 
 - File tree, tabs, soft wrap, find, quick open (⌘P), command palette (⇧⌘P)
 - Syntax highlighting for ~25 language families
@@ -17,12 +17,12 @@ Requires macOS 15 or later and Zig 0.17.
 
 ```sh
 zig build
-zig-out/bin/zikky [folder]
+zig-out/bin/p0 [folder]
 zig build test
 ```
 
-To make `dist/Zikky.app`: `scripts/bundle.sh`. Releases are built from `v*` tags and the app is not
-notarized, so on first launch right-click it and choose Open (or `xattr -cr Zikky.app`).
+To make `dist/P0.app`: `scripts/bundle.sh`. Releases are built from `v*` tags and the app is not
+notarized, so on first launch right-click it and choose Open (or `xattr -cr P0.app`).
 
 ## Contributing
 
