@@ -76,6 +76,16 @@ pub const Tabs = struct {
         return null;
     }
 
+    pub fn prevIndex(self: *const Tabs) ?u8 {
+        if (self.count <= 1) return null;
+        return if (self.current == 0) self.count - 1 else self.current - 1;
+    }
+
+    pub fn nextIndex(self: *const Tabs) ?u8 {
+        if (self.count <= 1) return null;
+        return if (self.current + 1 >= self.count) 0 else self.current + 1;
+    }
+
     /// Smallest unused `untitled_index` among open untitled tabs.
     pub fn nextUntitledIndex(self: *const Tabs) u8 {
         var used: [max]bool = @splat(false);
@@ -223,4 +233,31 @@ test "insert stops cleanly at max tabs" {
     try std.testing.expectEqualStrings("Untitled 16", list.list[max - 1].untitledName());
     try std.testing.expect(list.insert(untitled) == null);
     try std.testing.expectEqual(@as(u8, max), list.count);
+}
+
+test "prevIndex and nextIndex wrap across open tabs" {
+    var list = Tabs{};
+    try std.testing.expectEqual(@as(?u8, null), list.prevIndex());
+    try std.testing.expectEqual(@as(?u8, null), list.nextIndex());
+
+    _ = list.insert(untitled).?;
+    list.current = 0;
+    try std.testing.expectEqual(@as(?u8, null), list.prevIndex());
+    try std.testing.expectEqual(@as(?u8, null), list.nextIndex());
+
+    _ = list.insert(untitled).?;
+    _ = list.insert(untitled).?;
+    try std.testing.expectEqual(@as(u8, 3), list.count);
+
+    list.current = 0;
+    try std.testing.expectEqual(@as(?u8, 2), list.prevIndex());
+    try std.testing.expectEqual(@as(?u8, 1), list.nextIndex());
+
+    list.current = 1;
+    try std.testing.expectEqual(@as(?u8, 0), list.prevIndex());
+    try std.testing.expectEqual(@as(?u8, 2), list.nextIndex());
+
+    list.current = 2;
+    try std.testing.expectEqual(@as(?u8, 1), list.prevIndex());
+    try std.testing.expectEqual(@as(?u8, 0), list.nextIndex());
 }

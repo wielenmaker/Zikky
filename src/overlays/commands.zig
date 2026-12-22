@@ -35,6 +35,8 @@ pub const root = [_]Command{
     .{ .title = "Open Folder…", .shortcut = .open_folder, .run = workspace.openFolder },
     .{ .title = "Save", .shortcut = .save, .run = save.run },
     .{ .title = "Close Tab", .shortcut = .close_tab, .run = tab_actions.closeShown },
+    .{ .title = "Previous Tab", .shortcut = .prev_tab, .run = tab_actions.prev },
+    .{ .title = "Next Tab", .shortcut = .next_tab, .run = tab_actions.next },
     .{ .title = "Find in File", .shortcut = .find, .run = find.open },
     .{ .title = "Find Next", .shortcut = .find_next, .run = find.next },
     .{ .title = "Find Previous", .shortcut = .find_prev, .run = find.prev },

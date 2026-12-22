@@ -37,7 +37,18 @@ pub fn newFile(s: *AppState, g: *gooey.Window) void {
 pub fn select(s: *AppState, g: *gooey.Window, i: u8) void {
     if (i == s.tabs.current or i >= s.tabs.count) return;
     s.tabs.leave(g);
+    s.term.focus = false;
     s.tabs.current = i;
+}
+
+/// ⇧⌘[: switches to the previous tab (wraps around).
+pub fn prev(s: *AppState, g: *gooey.Window) void {
+    if (s.tabs.prevIndex()) |i| select(s, g, i);
+}
+
+/// ⇧⌘]: switches to the next tab (wraps around).
+pub fn next(s: *AppState, g: *gooey.Window) void {
+    if (s.tabs.nextIndex()) |i| select(s, g, i);
 }
 
 /// A tab's ×.

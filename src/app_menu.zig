@@ -11,6 +11,8 @@ const menu = gooey.platform.macos.menu;
 const Item = menu.Item;
 
 pub const CloseFile = struct {};
+pub const PrevTab = struct {};
+pub const NextTab = struct {};
 pub const NewFile = struct {};
 pub const OpenFile = struct {};
 pub const OpenFolder = struct {};
@@ -20,11 +22,6 @@ pub const Save = struct {};
 
 const shift_cmd = gooey.input.Modifiers{ .cmd = true, .shift = true };
 const sep = Item{};
-
-const window = [_]Item{
-    .{ .title = "Minimize", .key = "m", .action = "performMiniaturize:" },
-    .{ .title = "Zoom", .action = "performZoom:" },
-};
 
 pub fn install(set: *const Settings) void {
     const app = [_]Item{
@@ -68,6 +65,13 @@ pub fn install(set: *const Settings) void {
         bound(set, "Zoom In", .zoom_in),
         bound(set, "Zoom Out", .zoom_out),
         bound(set, "Actual Size", .zoom_reset),
+    };
+    const window = [_]Item{
+        .{ .title = "Minimize", .key = "m", .action = "performMiniaturize:" },
+        .{ .title = "Zoom", .action = "performZoom:" },
+        sep,
+        bound(set, "Show Previous Tab", .prev_tab),
+        bound(set, "Show Next Tab", .next_tab),
     };
     menu.setMainMenu(&.{
         .{ .title = "P0", .items = &app },
