@@ -16,6 +16,9 @@ const Lang = struct {
     /// Built-in type names; Capitalized names count as types too when `capital_types`.
     types: []const []const u8 = &.{},
     capital_types: bool = true,
+    /// Go's Capitalized names are exported (fields, consts, vars), not always types;
+    /// classify user types by Go syntactic position instead.
+    go_types: bool = false,
     line_comments: []const []const u8 = &.{"//"},
     block_comment: bool = true,
     /// `'…'` is a string; otherwise only a short char literal like `'a'` or `'\n'`.
@@ -53,6 +56,14 @@ const rust_lang = Lang{
     .keywords = &.{ "as", "async", "await", "break", "const", "continue", "crate", "dyn", "else", "enum", "extern", "false", "fn", "for", "if", "impl", "in", "let", "loop", "match", "mod", "move", "mut", "pub", "ref", "return", "self", "Self", "static", "struct", "super", "trait", "true", "type", "unsafe", "use", "where", "while" },
     .types = &.{ "u8", "u16", "u32", "u64", "u128", "usize", "i8", "i16", "i32", "i64", "i128", "isize", "f32", "f64", "bool", "char", "str" },
     .macros = true,
+};
+
+const go_lang = Lang{
+    .keywords = &.{ "break", "case", "chan", "const", "continue", "default", "defer", "else", "fallthrough", "false", "for", "func", "go", "goto", "if", "import", "interface", "iota", "map", "nil", "package", "range", "return", "select", "struct", "switch", "true", "type", "var" },
+    .types = &.{ "any", "bool", "byte", "comparable", "complex64", "complex128", "error", "float32", "float64", "int", "int8", "int16", "int32", "int64", "rune", "string", "uint", "uint8", "uint16", "uint32", "uint64", "uintptr" },
+    .capital_types = false,
+    .go_types = true,
+    .backtick_strings = true,
 };
 
 const c_like_lang = Lang{
@@ -177,6 +188,7 @@ const make_lang = Lang{
 
 pub const zig: Next = Lexer(zig_lang).next;
 pub const rust: Next = Lexer(rust_lang).next;
+pub const go: Next = Lexer(go_lang).next;
 pub const c_like: Next = Lexer(c_like_lang).next;
 pub const js: Next = Lexer(js_lang).next;
 pub const python: Next = Lexer(python_lang).next;
@@ -243,8 +255,55 @@ fn Lexer(comptime lang: Lang) type {
             if (isType(word)) return .type;
             const trimmed = std.mem.trimStart(u8, after, " ");
             if (word[0] == '@' or (trimmed.len > 0 and (trimmed[0] == '(' or (trimmed[0] == '!' and lang.macros)))) return .call;
+            if (lang.go_types and isGoType(text, from, word, after)) return .type;
             if (lang.capital_types and std.ascii.isUpper(word[0])) return .type;
             return .none;
+        }
+
+        /// In Go, PascalCase marks exported names (fields, consts, vars), not
+        /// types. Color user-defined types only in syntactic type positions:
+        /// `type Name`, `*Type`, `[]Type`, `map[K]Type`, `...Type`, `chan Type`,
+        /// `name Type`, `func() Type`, `Type{...}`, and `pkg.Type` in those positions.
+        fn isGoType(text: []const u8, from: usize, word: []const u8, after: []const u8) bool {
+            const upper = std.ascii.isUpper(word[0]);
+            var anchor = from;
+            var has_pkg = false;
+            if (upper and anchor > 1 and text[anchor - 1] == '.') {
+                var k = anchor - 1;
+                while (k > 0 and isIdent(text[k - 1])) k -= 1;
+                if (k < anchor - 1 and !std.ascii.isDigit(text[k])) {
+                    anchor = k;
+                    has_pkg = true;
+                }
+            }
+
+            // Composite literal: `Invoice{...}`, `http.Client{...}` (no space before `{`).
+            if (upper and after.len > 0 and after[0] == '{') return true;
+
+            // Pointer, slice/array/map value, or variadic type: `*Type`, `[]Type`, `...Type`.
+            if (upper and anchor > 0) {
+                const prev_ch = text[anchor - 1];
+                if (prev_ch == '*' or prev_ch == ']') return true;
+                if (anchor >= 3 and std.mem.eql(u8, text[anchor - 3 .. anchor], "...")) return true;
+            }
+
+            // Preceded by spaces/tabs on the same line: `type Name`, `name Type`, `chan Type`, `) Type`.
+            var j = anchor;
+            while (j > 0 and (text[j - 1] == ' ' or text[j - 1] == '\t')) j -= 1;
+            if (j == anchor or j == 0) return false;
+            if (upper and text[j - 1] == ')') return true;
+            if (!isIdent(text[j - 1])) return false;
+
+            var k = j;
+            while (k > 0 and isIdent(text[k - 1])) k -= 1;
+            if (k > 0 and text[k - 1] == '.') return false;
+            const prev = text[k..j];
+            if (prev.len == 0 or std.ascii.isDigit(prev[0])) return false;
+
+            if (!has_pkg and std.mem.eql(u8, prev, "type")) return true;
+            if (!upper) return false;
+            if (std.mem.eql(u8, prev, "chan")) return true;
+            return !isKeyword(prev);
         }
 
         fn isKeyword(word: []const u8) bool {

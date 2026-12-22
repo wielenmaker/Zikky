@@ -25,7 +25,8 @@ const Lang = struct { names: []const []const u8 = &.{}, exts: []const []const u8
 const langs = [_]Lang{
     .{ .exts = &.{ "zig", "zon" }, .next = code.zig },
     .{ .exts = &.{"rs"}, .next = code.rust },
-    .{ .exts = &.{ "c", "h", "cc", "cpp", "cxx", "hh", "hpp", "hxx", "m", "mm", "go", "java", "kt", "kts", "swift", "cs", "php", "dart", "scala", "groovy", "gradle" }, .next = code.c_like },
+    .{ .exts = &.{"go"}, .next = code.go },
+    .{ .exts = &.{ "c", "h", "cc", "cpp", "cxx", "hh", "hpp", "hxx", "m", "mm", "java", "kt", "kts", "swift", "cs", "php", "dart", "scala", "groovy", "gradle" }, .next = code.c_like },
     .{ .exts = &.{ "js", "mjs", "cjs", "ts", "mts", "cts", "jsx", "tsx" }, .next = code.js },
     .{ .exts = &.{ "py", "pyi", "pyw" }, .next = code.python },
     .{ .names = &.{ "Gemfile", "Rakefile" }, .exts = &.{ "rb", "lua", "erb" }, .next = code.ruby_lua },
@@ -228,6 +229,35 @@ test "rust lifetime is not a string" {
     const spans = editor.getHighlights();
     try std.testing.expectEqualStrings("'x'", text[spans[spans.len - 1].start..spans[spans.len - 1].end]);
     try std.testing.expect(forName("notes.txt") == null);
+}
+
+test "go exported fields and consts are not highlighted as types" {
+    try expectTokens("invoice.go",
+        \\type Invoice struct {
+        \\    TenantID string
+        \\    AmountCent int64
+        \\    Status Status
+        \\}
+        \\const (
+        \\    StatusOpen Status = "OPEN"
+        \\)
+        \\func (s *InvoiceSyncer) Sync(ctx context.Context) Invoice {
+        \\    x := inv.TenantID
+        \\    if x == StatusOpen {
+        \\        return Invoice{}
+        \\    }
+        \\    return Invoice{}
+        \\}
+    , &.{
+        .{ "type", .keyword },          .{ "Invoice", .type },     .{ "struct", .keyword },
+        .{ "string", .type },           .{ "int64", .type },       .{ "Status", .type },
+        .{ "const", .keyword },         .{ "Status", .type },      .{ "\"OPEN\"", .string },
+        .{ "func", .keyword },          .{ "InvoiceSyncer", .type }, .{ "Sync", .call },
+        .{ "Context", .type },          .{ "Invoice", .type },
+        .{ "if", .keyword },
+        .{ "return", .keyword },        .{ "Invoice", .type },
+        .{ "return", .keyword },        .{ "Invoice", .type },
+    });
 }
 
 test "yaml keys" {
