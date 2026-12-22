@@ -299,3 +299,66 @@ test "syncActiveTab handles untitled tabs, real files, and empty state safely" {
     try std.testing.expectEqualStrings("", back_view.server_name);
     try std.testing.expectEqual(@as(u32, 0), back_view.diagnostics.total());
 }
+
+test "TextAreaState mouse drag, shift-click, double-click word, triple-click line, and gutter drag" {
+    const TextAreaState = gooey.widgets.TextAreaState;
+    var ta = TextAreaState.init(std.testing.allocator, .{ .x = 0, .y = 0, .width = 400, .height = 200 });
+    defer ta.deinit();
+    ta.line_height = 20;
+    ta.viewport_height = 200;
+    try ta.setText("hello world\nfoo_bar(baz)\nlast line");
+
+    // 1. Single click + drag forward, then drag backward past anchor, then back to anchor.
+    ta.applyPressAt(0, 6, 6, 1, false);
+    try std.testing.expect(!ta.hasSelection());
+    try std.testing.expectEqual(@as(usize, 6), ta.cursor_byte);
+
+    ta.applyDragAt(0, 11, 11);
+    try std.testing.expectEqual(@as(?usize, 6), ta.selection_anchor);
+    try std.testing.expectEqual(@as(usize, 11), ta.cursor_byte);
+
+    ta.applyDragAt(0, 0, 0);
+    try std.testing.expectEqual(@as(?usize, 6), ta.selection_anchor);
+    try std.testing.expectEqual(@as(usize, 0), ta.cursor_byte);
+
+    ta.applyDragAt(0, 6, 6);
+    try std.testing.expect(!ta.hasSelection());
+
+    // 2. Shift+click extends selection from current cursor (6 -> 15).
+    ta.applyPressAt(1, 3, 15, 1, true);
+    try std.testing.expectEqual(@as(?usize, 6), ta.selection_anchor);
+    try std.testing.expectEqual(@as(usize, 15), ta.cursor_byte);
+
+    // 3. Double-click selects word ("foo_bar" at 12..19), dragging backward extends by words.
+    ta.applyPressAt(1, 2, 14, 2, false);
+    try std.testing.expectEqual(@as(?usize, 12), ta.selection_anchor);
+    try std.testing.expectEqual(@as(usize, 19), ta.cursor_byte);
+
+    ta.applyDragAt(0, 8, 8); // inside "world" (6..11)
+    try std.testing.expectEqual(@as(?usize, 19), ta.selection_anchor);
+    try std.testing.expectEqual(@as(usize, 6), ta.cursor_byte);
+
+    // 4. Triple-click selects logical line 1 ("foo_bar(baz)\n", 12..25), dragging down extends to line 2.
+    ta.applyPressAt(1, 4, 16, 3, false);
+    try std.testing.expectEqual(@as(?usize, 12), ta.selection_anchor);
+    try std.testing.expectEqual(@as(usize, 25), ta.cursor_byte);
+
+    ta.applyDragAt(2, 2, 27); // inside "last line" (25..34)
+    try std.testing.expectEqual(@as(?usize, 12), ta.selection_anchor);
+    try std.testing.expectEqual(@as(usize, 34), ta.cursor_byte);
+
+    // 5. Gutter selectLine + startLineDrag extends cleanly across lines.
+    ta.selectLine(1);
+    ta.startLineDrag();
+    ta.applyDragAt(0, 0, 0);
+    try std.testing.expectEqual(@as(?usize, 25), ta.selection_anchor);
+    try std.testing.expectEqual(@as(usize, 0), ta.cursor_byte);
+
+    // 6. Fast press + drag + release keeps both pending_click and pending_drag queued.
+    ta.beginMouseSelect(10, 10, 1, false);
+    ta.updateMouseSelect(50, 30);
+    ta.endMouseSelect();
+    try std.testing.expect(!ta.mouse_selecting);
+    try std.testing.expect(ta.pending_click != null);
+    try std.testing.expect(ta.pending_drag != null);
+}

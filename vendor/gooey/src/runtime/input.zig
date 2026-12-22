@@ -264,6 +264,26 @@ fn handleMouseDragEvent(
     const x: f32 = @floatCast(position.x);
     const y: f32 = @floatCast(position.y);
 
+    // Active mouse drag selection in a CodeEditor or TextArea (tracks pointer outside bounds).
+    for (builder.pending_code_editors.items) |pending| {
+        if (window.element_states.get(CodeEditorState, @as(u64, pending.layout_id.id))) |ce| {
+            if (ce.text_area.mouse_selecting) {
+                ce.text_area.updateMouseSelect(x, y);
+                cx.notify();
+                return true;
+            }
+        }
+    }
+    for (builder.pending_text_areas.items) |pending| {
+        if (window.element_states.get(TextAreaState, @as(u64, pending.layout_id.id))) |ta| {
+            if (ta.mouse_selecting) {
+                ta.updateMouseSelect(x, y);
+                cx.notify();
+                return true;
+            }
+        }
+    }
+
     // O(1) check: use tracked active drag ID instead of scanning all scrolls
     if (builder.getActiveScrollDrag()) |drag_id| {
         if (window.element_states.get(ScrollContainer, @as(u64, drag_id))) |sc| {
@@ -386,7 +406,7 @@ fn handleMouseDownEvent(
     // 2-3. A TextArea or CodeEditor takes clicks in its bounds, unless a raised
     // (floating) element is over the point: a palette above the editor gets them.
     if (!inRaised(window, hit_target)) {
-        if (handleTextAreaClick(cx, window, builder, x, y)) return true;
+        if (handleTextAreaClick(cx, window, builder, down_ev)) return true;
         if (handleCodeEditorClick(cx, window, builder, down_ev)) return true;
     }
 
@@ -514,12 +534,18 @@ fn handleTextAreaClick(
     cx: *Cx,
     window: *Window,
     builder: *Builder,
-    x: f32,
-    y: f32,
+    down_ev: input_mod.MouseEvent,
 ) bool {
+    const x: f32 = @floatCast(down_ev.position.x);
+    const y: f32 = @floatCast(down_ev.position.y);
     for (builder.pending_text_areas.items) |pending| {
         const bounds = window.layout.getBoundingBox(pending.layout_id.id) orelse continue;
         if (pointInBounds(x, y, bounds)) {
+            if (down_ev.button == .left) {
+                if (window.element_states.get(TextAreaState, @as(u64, pending.layout_id.id))) |ta| {
+                    ta.beginMouseSelect(x, y, down_ev.click_count, down_ev.modifiers.shift);
+                }
+            }
             window.focusWidget(pending.id);
             cx.notify();
             return true;
@@ -621,6 +647,26 @@ fn handleMouseUpEvent(
     // Cancel pending drag on mouse up (click without drag)
     if (window.pending_drag != null) {
         window.pending_drag = null;
+    }
+
+    // End active text-selection drag in a CodeEditor or TextArea.
+    for (builder.pending_code_editors.items) |pending| {
+        if (window.element_states.get(CodeEditorState, @as(u64, pending.layout_id.id))) |ce| {
+            if (ce.text_area.mouse_selecting) {
+                ce.text_area.endMouseSelect();
+                cx.notify();
+                return true;
+            }
+        }
+    }
+    for (builder.pending_text_areas.items) |pending| {
+        if (window.element_states.get(TextAreaState, @as(u64, pending.layout_id.id))) |ta| {
+            if (ta.mouse_selecting) {
+                ta.endMouseSelect();
+                cx.notify();
+                return true;
+            }
+        }
     }
 
     // O(1) check: use tracked active drag ID for scroll
