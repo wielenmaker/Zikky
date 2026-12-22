@@ -92,6 +92,10 @@ Files: `src/runtime/frame.zig`*.
 - Word boundaries skip punctuation, like ⌥←/→ in AppKit.
 - Click-to-cursor only measures at codepoint boundaries (upstream panics clicking past a
   multi-byte character).
+- Mouse drag selection in `TextAreaState` and `CodeEditorState`: click-and-drag (including
+  outside widget bounds), Shift+click extend, double-click word + drag, triple-click line +
+  drag, and gutter line-number drag; queued press and drag resolve before current-line and
+  gutter rendering.
 - Focused text widgets take only the ⌘ keys they use (A C V X Z, arrows, deletes), so
   ⌘Q / ⌘H reach the menu bar; upstream swallowed every ⌘ key.
 

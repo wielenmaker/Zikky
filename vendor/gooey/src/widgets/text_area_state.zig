@@ -271,8 +271,14 @@ pub const TextAreaState = struct {
     /// Cursor rect for IME candidate window positioning (set during render)
     cursor_rect: struct { x: f32 = 0, y: f32 = 0, width: f32 = 1.5, height: f32 = 20 } = .{},
 
-    /// Pending click position for cursor placement (processed during render when text_system is available)
-    pending_click: ?struct { x: f32, y: f32 } = null,
+    /// Pending click / drag positions (processed during render when text_system is available)
+    pending_click: ?PendingClick = null,
+    pending_drag: ?PendingDrag = null,
+    /// Active mouse drag selection state
+    mouse_selecting: bool = false,
+    select_mode: SelectMode = .char,
+    drag_anchor_start: usize = 0,
+    drag_anchor_end: usize = 0,
 
     /// Edit history for undo/redo (heap-allocated, ~512KB)
     edit_history: ?*EditHistory = null,
@@ -282,6 +288,26 @@ pub const TextAreaState = struct {
     revision: u64 = 0,
 
     const Self = @This();
+
+    pub const SelectMode = enum { char, word, line };
+
+    const PendingClick = struct {
+        x: f32,
+        y: f32,
+        click_count: u32 = 1,
+        extend: bool = false,
+    };
+
+    const PendingDrag = struct {
+        x: f32,
+        y: f32,
+    };
+
+    const HitPos = struct {
+        row: usize,
+        col: usize,
+        byte: usize,
+    };
 
     pub const BindingSync = enum {
         unchanged,
@@ -607,6 +633,7 @@ pub const TextAreaState = struct {
 
     pub fn blur(self: *Self) void {
         self.focused = false;
+        self.mouse_selecting = false;
         self.preedit_buffer.clearRetainingCapacity();
     }
 
@@ -1575,13 +1602,8 @@ pub const TextAreaState = struct {
         // offset (visible range, clipping, cursor), unless the editor already has.
         self.stepScroll();
 
-        // Process pending click if any (needs text_system for measurement)
-        if (self.pending_click) |click| {
-            // Note: Error is intentionally ignored here - click positioning failure is recoverable
-            // (user can click again). We can't use std.log on WASM (freestanding) targets.
-            self.processPendingClick(click.x, click.y, text_system) catch {};
-            self.pending_click = null;
-        }
+        // Process pending click / drag if any (needs text_system for measurement)
+        self.processPendingMouse(text_system) catch {};
 
         // Calculate visible line range
         const first_visible_f = @floor(self.scroll_offset_y / self.line_height);
@@ -1819,7 +1841,7 @@ pub const TextAreaState = struct {
     /// Where to draw a cursor headed for `target`: eased out from where it
     /// was drawn when the target last changed.
     fn glideCursor(self: *Self, target: [2]f32) [2]f32 {
-        if (!self.cursor_glide) {
+        if (!self.cursor_glide or self.mouse_selecting) {
             self.glide_target = null;
             self.cursor_gliding = false;
             return target;
@@ -1932,29 +1954,88 @@ pub const TextAreaState = struct {
         return text_system.measureText(text);
     }
 
-    /// Process a pending click to position cursor at the clicked location
-    fn processPendingClick(self: *Self, click_x: f32, click_y: f32, text_system: *TextSystem) !void {
+    /// Start a mouse press / drag selection (resolved on render with text_system).
+    pub fn beginMouseSelect(self: *Self, x: f32, y: f32, click_count: u32, extend: bool) void {
+        self.pending_click = .{
+            .x = x,
+            .y = y,
+            .click_count = @max(click_count, 1),
+            .extend = extend,
+        };
+        self.pending_drag = null;
+        self.mouse_selecting = true;
+    }
+
+    /// Continue a line-selection drag from the current selection (e.g. gutter click).
+    pub fn startLineDrag(self: *Self) void {
+        self.pending_click = null;
+        self.pending_drag = null;
+        self.mouse_selecting = true;
+        self.select_mode = .line;
+        self.drag_anchor_start = self.selectionStart();
+        self.drag_anchor_end = self.selectionEnd();
+    }
+
+    /// Update the active mouse drag position without clobbering an unprocessed press.
+    pub fn updateMouseSelect(self: *Self, x: f32, y: f32) void {
+        if (!self.mouse_selecting) return;
+        self.pending_drag = .{ .x = x, .y = y };
+    }
+
+    /// End the active mouse drag; any queued press/drag still resolves on the next render.
+    pub fn endMouseSelect(self: *Self) void {
+        self.mouse_selecting = false;
+    }
+
+    /// Resolve queued mouse press and drag events once font metrics and text measurement exist.
+    pub fn processPendingMouse(self: *Self, text_system: *TextSystem) !void {
+        if (self.pending_click == null and self.pending_drag == null) return;
+        const metrics = text_system.getMetrics() orelse return;
+        self.line_height = metrics.line_height;
+        self.viewport_height = self.bounds.height;
+        if (self.line_height <= 0) {
+            self.pending_click = null;
+            self.pending_drag = null;
+            return;
+        }
+
+        if (self.pending_click) |click| {
+            self.pending_click = null;
+            const hit = try self.hitTestPoint(click.x, click.y, text_system);
+            self.applyPressAt(hit.row, hit.col, hit.byte, click.click_count, click.extend);
+        }
+        if (self.pending_drag) |drag| {
+            self.pending_drag = null;
+            const hit = try self.hitTestPoint(drag.x, drag.y, text_system);
+            self.applyDragAt(hit.row, hit.col, hit.byte);
+        }
+    }
+
+    fn hitTestPoint(self: *Self, click_x: f32, click_y: f32, text_system: *TextSystem) !HitPos {
         std.debug.assert(std.math.isFinite(click_x) and std.math.isFinite(click_y));
         std.debug.assert(text_system.getMetrics() != null);
 
-        if (self.line_height <= 0) return;
+        const line_count = self.lineCount();
+        if (line_count == 0 or self.line_height <= 0) return .{ .row = 0, .col = 0, .byte = 0 };
 
-        // Calculate which row was clicked
         const relative_y = click_y - self.bounds.y + self.scroll_offset_y;
         const row_f = @floor(relative_y / self.line_height);
         const row: usize = if (row_f < 0) 0 else @intFromFloat(row_f);
-        const clamped_row = @min(row, if (self.lineCount() > 0) self.lineCount() - 1 else 0);
-
-        // Calculate which column was clicked using text measurement
+        const clamped_row = @min(row, line_count - 1);
         const line_content = self.lineContent(clamped_row);
+        const line_start = self.lineStartOffset(clamped_row);
+
+        // Clicking or dragging past the last line targets the end of the file.
+        if (row >= line_count) {
+            return .{ .row = clamped_row, .col = line_content.len, .byte = line_start + line_content.len };
+        }
+
         const line_start_x = self.bounds.x - self.scroll_offset_x + self.rowIndentX(clamped_row);
         const click_offset_x = click_x - line_start_x;
 
-        // Binary search for the closest character position
         var best_col: usize = 0;
-        var best_distance: f32 = @abs(click_offset_x); // Distance if cursor at position 0
+        var best_distance: f32 = @abs(click_offset_x);
 
-        // Check each character position to find the closest one
         var col: usize = 0;
         while (col <= line_content.len) : (col += 1) {
             // Only codepoint boundaries: a slice ending mid-character would break shaping.
@@ -1967,20 +2048,135 @@ pub const TextAreaState = struct {
                 best_col = col;
             }
 
-            // Early exit if we've passed the click point
             if (text_width > click_offset_x and col > 0) break;
         }
 
-        // Set cursor position
-        const line_start = self.lineStartOffset(clamped_row);
-        self.cursor_byte = line_start + best_col;
-        self.cursor_row = clamped_row;
-        self.cursor_col = best_col;
+        return .{ .row = clamped_row, .col = best_col, .byte = line_start + best_col };
+    }
+
+    /// Apply a resolved mouse press at `(row, col, byte)`.
+    pub fn applyPressAt(self: *Self, row: usize, col: usize, byte: usize, click_count: u32, extend: bool) void {
+        const text = self.buffer.items;
+        const pos = @min(byte, text.len);
+        if (extend and click_count <= 1) {
+            const anchor = self.selection_anchor orelse self.cursor_byte;
+            self.select_mode = .char;
+            self.drag_anchor_start = anchor;
+            self.drag_anchor_end = anchor;
+            self.selection_anchor = if (pos == anchor) null else anchor;
+            self.cursor_byte = pos;
+            self.cursor_row = row;
+            self.cursor_col = col;
+        } else if (click_count >= 3) {
+            const range = logicalLineRangeAt(text, pos);
+            self.select_mode = .line;
+            self.drag_anchor_start = range[0];
+            self.drag_anchor_end = range[1];
+            self.select(if (range[0] == range[1]) null else range[0], range[1]);
+            return;
+        } else if (click_count == 2) {
+            const range = wordRangeAt(text, pos);
+            self.select_mode = .word;
+            self.drag_anchor_start = range[0];
+            self.drag_anchor_end = range[1];
+            self.select(if (range[0] == range[1]) null else range[0], range[1]);
+            return;
+        } else {
+            self.select_mode = .char;
+            self.drag_anchor_start = pos;
+            self.drag_anchor_end = pos;
+            self.selection_anchor = null;
+            self.cursor_byte = pos;
+            self.cursor_row = row;
+            self.cursor_col = col;
+        }
         self.preferred_column = null;
         self.resetCursorBlink();
-
-        // Assert cursor is within valid bounds
         std.debug.assert(self.cursor_byte <= self.buffer.items.len);
+    }
+
+    /// Apply a resolved mouse drag update at `(row, col, byte)`.
+    pub fn applyDragAt(self: *Self, row: usize, col: usize, byte: usize) void {
+        const text = self.buffer.items;
+        const pos = @min(byte, text.len);
+        const a_start = @min(self.drag_anchor_start, text.len);
+        const a_end = @min(self.drag_anchor_end, text.len);
+        switch (self.select_mode) {
+            .char => {
+                self.selection_anchor = if (pos == a_start) null else a_start;
+                self.cursor_byte = pos;
+                self.cursor_row = row;
+                self.cursor_col = col;
+                self.preferred_column = null;
+                self.ensureCursorVisible();
+                self.resetCursorBlink();
+            },
+            .word => {
+                const range = wordRangeAt(text, pos);
+                self.applyRangeDrag(a_start, a_end, range[0], range[1]);
+            },
+            .line => {
+                const range = logicalLineRangeAt(text, pos);
+                self.applyRangeDrag(a_start, a_end, range[0], range[1]);
+            },
+        }
+        std.debug.assert(self.cursor_byte <= self.buffer.items.len);
+    }
+
+    fn applyRangeDrag(self: *Self, a_start: usize, a_end: usize, cur_start: usize, cur_end: usize) void {
+        if (cur_start < a_start) {
+            self.select(a_end, cur_start);
+        } else if (cur_end > a_end) {
+            self.select(a_start, cur_end);
+        } else {
+            self.select(if (a_start == a_end) null else a_start, a_end);
+        }
+    }
+
+    const CharClass = enum { word, space, newline, punct };
+
+    fn charClass(c: u8) CharClass {
+        if (c == '\n' or c == '\r') return .newline;
+        if (c == ' ' or c == '\t') return .space;
+        if (std.ascii.isAlphanumeric(c) or c == '_' or c >= 0x80) return .word;
+        return .punct;
+    }
+
+    /// Byte range `[start, end)` of the word / run under `pos` (for double-click).
+    pub fn wordRangeAt(text: []const u8, pos: usize) [2]usize {
+        if (text.len == 0) return .{ 0, 0 };
+        var idx = @min(pos, text.len);
+        if (idx == text.len or text[idx] == '\n' or text[idx] == '\r') {
+            if (idx == 0) return .{ 0, 0 };
+            const prev = common.prevCharBoundary(text, idx);
+            if (text[prev] == '\n' or text[prev] == '\r') return .{ idx, idx };
+            idx = prev;
+        }
+        const cls = charClass(text[idx]);
+        var start = idx;
+        while (start > 0) {
+            const prev = common.prevCharBoundary(text, start);
+            if (charClass(text[prev]) != cls) break;
+            start = prev;
+        }
+        var end = common.nextCharBoundary(text, idx);
+        while (end < text.len) {
+            if (charClass(text[end]) != cls) break;
+            end = common.nextCharBoundary(text, end);
+        }
+        return .{ start, end };
+    }
+
+    /// Byte range `[start, end)` of the logical line containing `pos`, including trailing `\n`.
+    pub fn logicalLineRangeAt(text: []const u8, pos: usize) [2]usize {
+        if (text.len == 0) return .{ 0, 0 };
+        const idx = @min(pos, text.len);
+        var start = idx;
+        while (start > 0 and text[start - 1] != '\n') start -= 1;
+        var end = idx;
+        while (end < text.len and text[end] != '\n') end += 1;
+        if (end < text.len and text[end] == '\n') end += 1;
+        return .{ start, end };
     }
 
     fn ensureCursorVisible(self: *Self) void {

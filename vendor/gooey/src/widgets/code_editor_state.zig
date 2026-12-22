@@ -348,6 +348,7 @@ pub const CodeEditorState = struct {
         // Check if click is in gutter (line number click -> select line)
         if (input_event == .mouse_down) {
             const press = input_event.mouse_down;
+            if (press.button != .left) return .ignored;
             const x: f32 = @floatCast(press.position.x);
             const y: f32 = @floatCast(press.position.y);
 
@@ -366,6 +367,7 @@ pub const CodeEditorState = struct {
             if (in_gutter_x and in_content_y) {
                 const row = self.calcRowFromY(y);
                 self.selectLine(row);
+                self.text_area.startLineDrag();
                 self.text_area.focus();
                 return .handled;
             }
@@ -375,10 +377,7 @@ pub const CodeEditorState = struct {
                 x < self.bounds.x + self.bounds.width;
 
             if (in_content_x and in_content_y) {
-                // Convert click position to text area coordinates
-                // The text area bounds start after the gutter
-                self.text_area.pending_click = .{ .x = x, .y = y };
-                self.text_area.selection_anchor = null;
+                self.text_area.beginMouseSelect(x, y, press.click_count, press.modifiers.shift);
                 self.text_area.focus();
                 return .handled;
             }
@@ -543,6 +542,10 @@ pub const CodeEditorState = struct {
         // Then scroll: the line highlight, gutter and syntax spans below
         // must use this frame's offset, as the text does.
         self.text_area.stepScroll();
+
+        // Process any queued mouse press/drag before drawing the current-line
+        // highlight and gutter so both stay in sync with the cursor on frame 0.
+        self.text_area.processPendingMouse(text_system) catch {};
 
         // 1. Render current line highlight (behind everything else)
         if (self.isFocused()) {
