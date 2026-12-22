@@ -137,7 +137,7 @@ Files: `src/platform/macos/window.zig`*, `src/platform/unified.zig`*.
 - `Window.key_capture`: sees key events before focused widgets (a vim layer), and mouse
   presses, drags, releases and wheels, so an app can claim a region it draws itself.
 - `Window.mouse_down`: the press being dispatched, so click handlers can tell a right click.
-- Keystroke names `=`/`equal`, `-`/`minus`, `\`/`backslash`, `,`/`comma`, `` ` ``/`grave`.
+- Keystroke names `=`/`equal`, `-`/`minus`, `\`/`backslash`, `,`/`comma`, `[`/`left_bracket`, `]`/`right_bracket`, `` ` ``/`grave`.
 
 Files: `src/context/window.zig`*, `src/input/actions.zig`, `src/runtime/input.zig`*.
 

@@ -109,6 +109,7 @@ pub const Keystroke = struct {
             .{ "escape", .escape }, .{ "esc", .escape },  .{ "return", .@"return" }, .{ "enter", .@"return" },
             .{ "=", .equal },       .{ "equal", .equal }, .{ "-", .minus },          .{ "minus", .minus },
             .{ "\\", .backslash }, .{ "backslash", .backslash }, .{ ",", .comma },       .{ "comma", .comma },
+            .{ "[", .left_bracket }, .{ "left_bracket", .left_bracket }, .{ "]", .right_bracket }, .{ "right_bracket", .right_bracket },
             .{ "`", .grave },       .{ "grave", .grave },
             .{ "tab", .tab },       .{ "space", .space }, .{ "backspace", .delete }, .{ "delete", .forward_delete },
             // Arrows

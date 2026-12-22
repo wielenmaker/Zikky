@@ -93,6 +93,8 @@ fn render(cx: *Cx) void {
         ui.onActionHandler(editor_font.ZoomReset, cx.command(font_actions.zoomReset)),
         ui.onActionHandler(sidebar.ToggleSidebar, cx.command(AppState.toggleSidebar)),
         ui.onActionHandler(app_menu.CloseFile, cx.command(tab_actions.closeShown)),
+        ui.onActionHandler(app_menu.PrevTab, cx.command(tab_actions.prev)),
+        ui.onActionHandler(app_menu.NextTab, cx.command(tab_actions.next)),
         ui.onActionHandler(app_menu.NewFile, cx.command(tab_actions.newFile)),
         ui.onActionHandler(app_menu.OpenFile, cx.command(workspace.openFile)),
         ui.onActionHandler(app_menu.OpenFolder, cx.command(workspace.openFolder)),

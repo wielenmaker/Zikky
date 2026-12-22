@@ -17,7 +17,7 @@ const terminal = @import("../terminal/terminal.zig");
 
 const actionTypeId = gooey.input.actionTypeId;
 
-pub const Id = enum { new_file, quick_open, open_file, open_folder, save, close_tab, find, find_next, find_prev, sidebar, terminal, palette, zoom_in, zoom_out, zoom_reset, settings };
+pub const Id = enum { new_file, quick_open, open_file, open_folder, save, close_tab, prev_tab, next_tab, find, find_next, find_prev, sidebar, terminal, palette, zoom_in, zoom_out, zoom_reset, settings };
 
 const Shortcut = struct { title: []const u8, keys: []const u8 };
 
@@ -28,6 +28,8 @@ pub const all = std.enums.EnumArray(Id, Shortcut).init(.{
     .open_folder = .{ .title = "Open Folder…", .keys = "shift-cmd-o" },
     .save = .{ .title = "Save", .keys = "cmd-s" },
     .close_tab = .{ .title = "Close Tab", .keys = "cmd-w" },
+    .prev_tab = .{ .title = "Previous Tab", .keys = "shift-cmd-left_bracket" },
+    .next_tab = .{ .title = "Next Tab", .keys = "shift-cmd-right_bracket" },
     .find = .{ .title = "Find in File", .keys = "cmd-f" },
     .find_next = .{ .title = "Find Next", .keys = "cmd-g" },
     .find_prev = .{ .title = "Find Previous", .keys = "shift-cmd-g" },
@@ -113,6 +115,8 @@ fn action(id: Id) gooey.input.ActionTypeId {
         .open_folder => actionTypeId(app_menu.OpenFolder),
         .save => actionTypeId(app_menu.Save),
         .close_tab => actionTypeId(app_menu.CloseFile),
+        .prev_tab => actionTypeId(app_menu.PrevTab),
+        .next_tab => actionTypeId(app_menu.NextTab),
         .find => actionTypeId(find.Open),
         .find_next => actionTypeId(find.Next),
         .find_prev => actionTypeId(find.Prev),
@@ -136,4 +140,17 @@ test "new_file shortcut defaults to cmd-n and parses" {
     try std.testing.expect(ks.modifiers.cmd);
     try std.testing.expect(!ks.modifiers.shift);
     try std.testing.expectEqual(actionTypeId(app_menu.NewFile), action(.new_file));
+}
+
+test "prev_tab and next_tab shortcuts default to shift-cmd brackets and parse" {
+    const settings = Settings{};
+    const prev = gooey.input.Keystroke.parse(keys(&settings, .prev_tab)).?;
+    try std.testing.expectEqual(gooey.input.KeyCode.left_bracket, prev.key);
+    try std.testing.expect(prev.modifiers.cmd and prev.modifiers.shift);
+    try std.testing.expectEqual(actionTypeId(app_menu.PrevTab), action(.prev_tab));
+
+    const next = gooey.input.Keystroke.parse(keys(&settings, .next_tab)).?;
+    try std.testing.expectEqual(gooey.input.KeyCode.right_bracket, next.key);
+    try std.testing.expect(next.modifiers.cmd and next.modifiers.shift);
+    try std.testing.expectEqual(actionTypeId(app_menu.NextTab), action(.next_tab));
 }

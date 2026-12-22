@@ -10,6 +10,7 @@ const Modifiers = gooey.input.Modifiers;
 /// Keys a shortcut can use beside letters and digits, with what they type.
 const named = std.StaticStringMap(u8).initComptime(.{
     .{ "equal", '=' }, .{ "minus", '-' }, .{ "backslash", '\\' }, .{ "comma", ',' }, .{ "grave", '`' },
+    .{ "left_bracket", '[' }, .{ "right_bracket", ']' },
 });
 
 /// One-character strings, so labels and menu keys need no buffer.
@@ -90,6 +91,13 @@ test "combo" {
     try std.testing.expectEqualStrings("⇧⌘", modsLabel(c));
     try std.testing.expectEqualStrings("O", keyLabel(c));
     try std.testing.expectEqualStrings("=", keyLabel("cmd-equal"));
+    const prev_tab = fromEvent(&buf, .left_bracket, .{ .cmd = true, .shift = true }).?;
+    try std.testing.expectEqualStrings("shift-cmd-left_bracket", prev_tab);
+    try std.testing.expectEqualStrings("⇧⌘", modsLabel(prev_tab));
+    try std.testing.expectEqualStrings("[", keyLabel(prev_tab));
+    try std.testing.expectEqualStrings("[", keyChar(prev_tab));
+    try std.testing.expectEqualStrings("]", keyLabel("shift-cmd-right_bracket"));
+    try std.testing.expectEqualStrings("]", keyChar("shift-cmd-right_bracket"));
     try std.testing.expect(fromEvent(&buf, .o, .{ .shift = true }) == null);
     try std.testing.expect(contains("cmd-o cmd-p", "cmd-p"));
     try std.testing.expectEqualStrings("cmd-o", first("cmd-o cmd-p"));
